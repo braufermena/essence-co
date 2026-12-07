@@ -293,18 +293,27 @@ function costoIan(p, pz){ const it=ianDe(p); if(it && it.p1) return it.p1*(1-IAN
 // porcentajes que usa essenceyco.com en sus sobre pedido (mediana de sus 30 perfumes): −5.5%, −9%, −11% y −13%.
 // Si essenceyco.com ya lo vende sobre pedido y no está en tu catálogo, se usa la escala del sitio tal cual.
 const SP_PCT = [0, 0, .055, .09, .11, .13];
+// Un agotado se trata igual que uno que solo está en Ian: no conserva su precio de antes.
+//  · Con costo de Ian: 1–4 piezas = tu regla sobre el costo de 1 pieza con Ian hoy; 5–14 igual.
+//    Desde 15 piezas, los porcentajes de SP_PCT, pero ningún nivel abajo de tu regla sobre el costo de Ian en ese nivel.
+//  · Sin costo de Ian: el precio que ya tenía (el tuyo o el del sitio) y el aviso "Sin costo de Ian: revisa el precio".
 function preciosPedido(p){
+  const it = ianDe(p);
+  if(it && it.p1){
+    const base = precioRegla5(it.p1);
+    return SP_PCT.map((x,t)=>Math.min(base, Math.max(Math.ceil(base*(1-x)/5)*5, precioRegla5(it.p1*(1-IAN_DESC[t])))));
+  }
   const sitio = !(p.precios&&p.precios[0]) && precioSitio(p);
   if(sitio) return sitio.slice();
-  const it = ianDe(p), base = (p.precios&&p.precios[0]) || (it&&it.p1? precioRegla5(it.p1) : 0);
+  const base = (p.precios&&p.precios[0]) || 0;
   if(!base) return [0,0,0,0,0,0];
   return SP_PCT.map(x=>Math.ceil(base*(1-x)/5)*5);
 }
 function precioPedido(p, pz){ return preciosPedido(p)[tierIdx(pz||1)]; }
-// Precio según la etiqueta: sobre pedido usa su escala; en stock, la de siempre
+// Precio según la etiqueta: sobre pedido usa su escala; en stock (incluye Últimas 1 y 2), la de siempre
 function precioVenta(p, pz){ return esSobrePedido(p)? precioPedido(p, pz) : precioDe(p, pz); }
-// Aviso si con el costo de hoy de Ian la ganancia de 1–4 piezas queda abajo de $60 (el precio no cambia solo)
-function margenBajo(p){ if(!esSobrePedido(p)) return ""; const it=ianDe(p); if(!it || !it.p1) return ""; const pr=precioPedido(p,1); return pr && pr-it.p1<60? `Margen bajo: Ian ahora cuesta ${money(it.p1)}` : ""; }
+// Aviso solo cuando un sobre pedido no tiene costo de Ian: su precio no se pudo calcular con tu regla
+function margenBajo(p){ if(!esSobrePedido(p)) return ""; const it=ianDe(p); return it && it.p1? "" : "Sin costo de Ian: revisa el precio"; }
 function estadoSP(it){ return it.spE || "porPedir"; }
 function textoSP(e){ return (SP_ESTADOS.find(x=>x[0]===e)||SP_ESTADOS[0])[1]; }
 // Días que lleva una línea en "Pedido a Ian"
@@ -441,7 +450,7 @@ function calcPedido(lines, desc, envCob, envCosto, pzPrecio){
   const pz = lines.reduce((a,l)=>a+(+l.q||0),0), pzP = Math.max(pz, +pzPrecio||0);
   let sub=0, costo=0;
   // Las líneas sobre pedido (l.sp) usan la escala de sobre pedido y el costo de Ian; no llevan precio Oro
-  const det = lines.map(l=>{ const p=perfById(l.id); const oro = !!(p && !l.sp && pzP>pz && oroElegible(p)); const pr = (l.pm!=null && l.pm!=="")? (+l.pm||0) : p? (l.sp? precioPedido(p, pz) : precioDe(p, oro? pzP : pz)) : (+l.precio||0); const c = p? (l.sp? costoIan(p,pz) : costoDe(p,pz)) : (+l.costo||0); sub += pr*l.q; costo += c*l.q; return {l,p,pr,oro,c}; });
+  const det = lines.map(l=>{ const p=perfById(l.id); const oro = !!(p && !l.sp && pzP>pz && oroElegible(p)); const pr = (l.pm!=null && l.pm!=="")? (+l.pm||0) : (l.sp && l.fijo && +l.precio)? +l.precio : p? (l.sp? precioPedido(p, pz) : precioDe(p, oro? pzP : pz)) : (+l.precio||0); const c = (l.sp && l.fijo && l.costo!=null)? +l.costo : p? (l.sp? costoIan(p,pz) : costoDe(p,pz)) : (+l.costo||0); sub += pr*l.q; costo += c*l.q; return {l,p,pr,oro,c}; });
   const total = Math.max(0, sub - (+desc||0)) + (+envCob||0);
   return {pz, sub, costo, total, det, gan: sub - (+desc||0) + (+envCob||0) - (+envCosto||0) - costo};
 }
@@ -941,7 +950,8 @@ function formCliente(c){
 function formPedido(c, ped){
   const ed = !!ped, loc = entregaDe(c)==="local";
   ped = ped || {fecha:hoyISO(), items:[], anticipo:0, descuento:0, envioCobrado:0, envioCosto:0, notas:""};
-  let lines = (ped.items||[]).map(it=>({id:it.id, n:it.n, m:it.m, q:it.q, precio:it.precio, pm:it.pm, costo:it.costo, sp:it.sp, spE:it.spE, spF:it.spF}));
+  // Las líneas sobre pedido ya guardadas conservan su precio y su costo (fijo): la regla nueva solo aplica a lo nuevo
+  let lines = (ped.items||[]).map(it=>({id:it.id, n:it.n, m:it.m, q:it.q, precio:it.precio, pm:it.pm, costo:it.costo, sp:it.sp, spE:it.spE, spF:it.spF, fijo:!!(ed && it.sp)}));
   let antTocado = ed; // en pedidos nuevos, el anticipo sugerido se llena solo hasta que lo cambies
   const semOpts = `<option value="0">Ya pagó todo / no aplica</option>` + [1,2,3,4,5,6,8,10,12].map(n=>`<option value="${n}">${n} semana${n===1?"":"s"}</option>`).join("");
   abrir(`<h3 id="ovTitle">${ed?"Editar pedido":"Nuevo pedido"} de ${esc(c.nombre)}</h3>

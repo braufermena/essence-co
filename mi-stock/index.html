@@ -648,7 +648,7 @@ section.view.on>*:nth-child(2){animation-delay:.08s} section.view.on>*:nth-child
 <div class="overlay" id="ov" role="dialog" aria-modal="true" aria-labelledby="ovTitle"><div class="sheet" id="ovBody"></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="config.js?b=1796680000"></script>
+<script src="config.js?b=1796690000"></script>
 <script type="module">
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 const C = window.ESSENCE_CONFIG || {};
@@ -698,10 +698,15 @@ async function arrancar(session){
       const rows=perfumes().filter(p=>p&&p.id).map(p=>{
         let dec=null;
         (F.abiertos||[]).filter(a=>a.perfume===p.id).forEach(a=>{ const resta=(+a.ml||0)-(typeof usadoAbierto==="function"? usadoAbierto(a, F.ventasDec||[]) : 0); if(resta>=5 && !dec) dec=a; });
-        return {id:p.id, frascos:Math.max(0, Math.floor(+p.stock||0)), decant:!!dec, precio5: dec&&typeof precioDec==="function"? Math.round(precioDec(dec,5)) : null, precio10: dec&&typeof precioDec==="function"? Math.round(precioDec(dec,10)) : null, updated_at:ahora};
+        const frascos = Math.max(0, Math.floor(+p.stock||0));
+        // Con 0 frascos se publica su escala sobre pedido (solo precios de venta, nunca el costo de Ian)
+        const sp = frascos===0 && typeof preciosPedido==="function"? preciosPedido(p) : null;
+        return {id:p.id, frascos, decant:!!dec, precio5: dec&&typeof precioDec==="function"? Math.round(precioDec(dec,5)) : null, precio10: dec&&typeof precioDec==="function"? Math.round(precioDec(dec,10)) : null, precios_sp: sp && sp[0]? sp : null, updated_at:ahora};
       });
       if(!rows.length) return;
-      const {error} = await sb.from("stock_publico").upsert(rows);
+      let {error} = await sb.from("stock_publico").upsert(rows);
+      // Si todavía no se corre supabase/6-precios-sp.sql, se publica como antes (sin precios_sp)
+      if(error && /precios_sp/.test(error.message||"")) ({error} = await sb.from("stock_publico").upsert(rows.map(({precios_sp, ...r})=>r)));
       if(error) console.warn("stock_publico:", error.message);
     }catch(e){ console.warn("publicarStock:", e); }
   }
@@ -748,7 +753,7 @@ async function arrancar(session){
   window.__SB__ = sb; window.__UID__ = uid;
   $l("login").remove();
   const b=$l("btnSalir"); b.style.display=""; b.onclick=async()=>{ await sb.auth.signOut(); location.reload(); };
-  const sc=document.createElement("script"); sc.src="app.js?b=1796680000"; document.body.appendChild(sc);
+  const sc=document.createElement("script"); sc.src="app.js?b=1796690000"; document.body.appendChild(sc);
   setTimeout(publicarStock, 8000);
 }
 $l("loginForm").addEventListener("submit", async ev=>{
