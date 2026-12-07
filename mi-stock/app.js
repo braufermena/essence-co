@@ -196,6 +196,119 @@ const TIPO = {A:"Árabe",D:"Diseñador",C:"Cuba",B:"Body mist"};
 function tierIdx(pz){ return pz>=100?5: pz>=50?4: pz>=25?3: pz>=15?2: pz>=5?1: 0; }
 function precioDe(p, pz){ const pr=p.precios||[]; return pr[tierIdx(pz||1)] || pr[0] || 0; }
 function precioTxt(p, rev){ const a=precioDe(p,1); if(!a) return ""; return rev? `${money(precioDe(p,5))} en mayoreo (5+ piezas)` : money(a); }
+
+/* ===================== SOBRE PEDIDO: catálogo de Ian ===================== */
+// Todo el catálogo público de Ian (hoja MASTER) entra como "Sobre pedido". Se guarda una copia en este
+// navegador con su fecha para que funcione sin internet. Un perfume que está en tu stock y en Ian sale una sola vez.
+const IAN_HOJA = "19R5QP8YlFsJujsyJaUVIjaMQxzQRbsMPMNA5IvDl92M";
+const IAN_LS = "ms_ian_catalogo_v1";
+const IAN_DESC = [0,.10,.15,.18,.20,.22]; // escala de Ian por piezas: 1–4, 5–14, 15–24, 25–49, 50–99, 100+
+const SP_ESTADOS = [["porPedir","Por pedir"],["pedido","Pedido a Ian"],["llego","Llegó"],["entregado","Entregado"]];
+let IAN = {fecha:null, items:[]}, IAN_CLAVE = {}, ianSoloCache = {firma:"", lista:[]};
+// Misma clave para "Mont Blanc Legend Red EDP" y "Montblanc Legend Red EDP", sin importar el orden de las palabras
+function claveNombre(m, n){
+  let s = (String(m||"")+" "+String(n||"")).normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
+  s = s.replace(/\bmont\s+blanc\b/g,"montblanc").replace(/\byves\s+saint\s+laurent\b/g,"ysl").replace(/\bdolce\s*(?:&|and|y)?\s*gabbana\b/g,"dolce gabbana").replace(/\bpor\b/g,"pour");
+  const fuera = new Set(["perfume","caballero","dama","para","de","del","la","el","y","and"]);
+  return s.split(/[^a-z0-9]+/).filter(t=>t && !fuera.has(t)).sort().join(" ");
+}
+function aplicarIan(c){
+  IAN = c && Array.isArray(c.items)? c : {fecha:null, items:[]};
+  IAN_CLAVE = {}; IAN.items.forEach(it=>{ const k=claveNombre(it.m, it.n); if(!IAN_CLAVE[k]) IAN_CLAVE[k]=it; });
+  ianSoloCache.firma = "";
+}
+async function cargarIan(){
+  try{ aplicarIan(JSON.parse(localStorage.getItem(IAN_LS))); }catch(e){}
+  if(!navigator.onLine) return;
+  const pedir = async sel=>{
+    const r = await fetch(`https://docs.google.com/spreadsheets/d/${IAN_HOJA}/gviz/tq?tqx=out:json&sheet=MASTER${sel? "&tq="+encodeURIComponent("select "+sel) : ""}`);
+    const j = JSON.parse((await r.text()).match(/google\.visualization\.Query\.setResponse\(([\s\S]*)\)/)[1]);
+    if(j.status==="error") throw new Error("gviz");
+    const cols = j.table.cols.map(c=>String(c.label||"").trim()), ci = n=>cols.indexOf(n);
+    if(["ID","MARCA","PERFUME","STOCK","PRECIO_PUBLICO"].some(n=>ci(n)<0)) return null;
+    const v = (r,n)=>{ const i=ci(n); return i<0||!r.c[i]? null : r.c[i].v; };
+    return j.table.rows.filter(r=>v(r,"ID") && String(v(r,"EN_CATALOGO")||"").trim().toUpperCase()!=="NO").map(r=>({
+      iid:String(v(r,"ID")), m:String(v(r,"MARCA")||"").trim(), n:String(v(r,"PERFUME")||"").trim(),
+      ml: v(r,"TAMAÑO")? String(v(r,"TAMAÑO")).replace(/\.0$/,"")+" ml" : "", gen:String(v(r,"TIPO")||"").trim(),
+      stock: parseInt(v(r,"STOCK"))||0, p1: parseFloat(v(r,"PRECIO_PUBLICO"))||0 })).filter(it=>it.p1>0);
+  };
+  try{
+    let items = null;
+    try{ items = await pedir("A,C,D,E,F,H,J,W"); }catch(e){}
+    if(!items) items = await pedir("");
+    if(!items || !items.length) return;
+    const c = {fecha: hoyISO(), items};
+    try{ localStorage.setItem(IAN_LS, JSON.stringify(c)); }catch(e){}
+    aplicarIan(c); renderAll();
+  }catch(e){ console.warn("Catálogo de Ian:", e); }
+}
+// Precios de sobre pedido que ya publica essenceyco.com (catalogo/productos.js): si un perfume está ahí, se usa ese precio
+const SITIO_LS = "ms_sitio_precios_v1";
+let SITIO = {};
+function aplicarSitio(c){ SITIO = (c && c.precios) || {}; }
+async function cargarSitio(){
+  try{ aplicarSitio(JSON.parse(localStorage.getItem(SITIO_LS))); }catch(e){}
+  if(!navigator.onLine) return;
+  try{
+    const t = await (await fetch("https://essenceyco.com/catalogo/productos.js", {cache:"no-store"})).text();
+    const d = JSON.parse(t.slice(t.indexOf("=")+1).trim().replace(/;\s*$/,""));
+    const precios = {};
+    (d.productos||[]).forEach(p=>{ if(p && p.entrega==="sobre_pedido" && Array.isArray(p.mayoreo) && p.precio) precios[claveNombre(p.marca, p.nombre)] = p.mayoreo.map(m=>+m[1]||0); });
+    const c = {fecha: hoyISO(), precios};
+    try{ localStorage.setItem(SITIO_LS, JSON.stringify(c)); }catch(e){}
+    aplicarSitio(c); renderAll();
+  }catch(e){ console.warn("Precios del sitio:", e); }
+}
+function precioSitio(p){ const pr = p && SITIO[claveNombre(p.m, p.n)]; return pr && pr.length===6 && pr[0]? pr : null; }
+function ianDe(p){ if(!p) return null; if(p.ian) return p.ianItem; return IAN_CLAVE[claveNombre(p.m, p.n)] || null; }
+// Perfumes que solo están en Ian (no en tu stock ni en los que agregaste)
+function ianSolo(){
+  const ps = perfumes(), firma = ps.length+"|"+IAN.fecha+"|"+IAN.items.length;
+  if(ianSoloCache.firma===firma) return ianSoloCache.lista;
+  const tuyos = new Set(ps.map(p=>claveNombre(p.m, p.n))), vistos = new Set();
+  const G = {Hombre:"H", Mujer:"M", Unisex:"U"};
+  const lista = IAN.items.filter(it=>{ const k=claveNombre(it.m, it.n); if(tuyos.has(k) || vistos.has(k)) return false; vistos.add(k); return true; })
+    .map(it=>({id:"ian-"+String(it.iid).toLowerCase().replace(/[^a-z0-9]+/g,"-"), n:it.n, m:it.m, ml:it.ml, g:G[it.gen]||"U", t:"", fam:[], oc:[], notas:[], ian:true, ianItem:it, img:0}));
+  ianSoloCache = {firma, lista};
+  return lista;
+}
+function catalogoCompleto(){ return perfumes().concat(ianSolo()); }
+// Lo que tienes en tu stock (0 si solo está en Ian o lo marcaste agotado)
+function tienes(p){ if(!p || p.ian) return 0; if(info(p).agotado===true) return 0; return Math.max(0, Math.floor(+p.stock||0)); }
+// Etiqueta de cada perfume: En stock · N / Últimas N / Sobre pedido · 3–7 días / Sin existencia con proveedor
+function modoVenta(p){
+  const n = tienes(p);
+  if(n>=3) return {tipo:"stock", n, txt:`En stock · ${n}`, cls:"good"};
+  if(n>=1) return {tipo:"ultimas", n, txt:`Últimas ${n}`, cls:"amber"};
+  const it = ianDe(p);
+  if(it && it.stock<=0) return {tipo:"sinprov", n:0, txt:"Sin existencia con proveedor", cls:"bad"};
+  return {tipo:"pedido", n:0, txt:"Sobre pedido · 3–7 días", cls:"plain"};
+}
+function esSobrePedido(p){ const t=modoVenta(p).tipo; return t==="pedido" || t==="sinprov"; }
+// Regla de márgenes de la app, redondeada hacia arriba a múltiplos de $5
+function precioRegla5(c){ return Math.ceil(Math.max(c*(1+margenRegla(c)), c+minRegla(c))/5)*5; }
+// Lo que te cuesta con Ian según las piezas (si no está en Ian, tu costo de siempre)
+function costoIan(p, pz){ const it=ianDe(p); if(it && it.p1) return it.p1*(1-IAN_DESC[tierIdx(pz||1)]); return costoDe(p, pz); }
+// Escala de sobre pedido (la misma del sitio): de 5 a 14 piezas cuesta igual que de 1 a 4; desde 15 baja con los
+// porcentajes que usa essenceyco.com en sus sobre pedido (mediana de sus 30 perfumes): −5.5%, −9%, −11% y −13%.
+// Si essenceyco.com ya lo vende sobre pedido y no está en tu catálogo, se usa la escala del sitio tal cual.
+const SP_PCT = [0, 0, .055, .09, .11, .13];
+function preciosPedido(p){
+  const sitio = !(p.precios&&p.precios[0]) && precioSitio(p);
+  if(sitio) return sitio.slice();
+  const it = ianDe(p), base = (p.precios&&p.precios[0]) || (it&&it.p1? precioRegla5(it.p1) : 0);
+  if(!base) return [0,0,0,0,0,0];
+  return SP_PCT.map(x=>Math.ceil(base*(1-x)/5)*5);
+}
+function precioPedido(p, pz){ return preciosPedido(p)[tierIdx(pz||1)]; }
+// Precio según la etiqueta: sobre pedido usa su escala; en stock, la de siempre
+function precioVenta(p, pz){ return esSobrePedido(p)? precioPedido(p, pz) : precioDe(p, pz); }
+// Aviso si con el costo de hoy de Ian la ganancia de 1–4 piezas queda abajo de $60 (el precio no cambia solo)
+function margenBajo(p){ if(!esSobrePedido(p)) return ""; const it=ianDe(p); if(!it || !it.p1) return ""; const pr=precioPedido(p,1); return pr && pr-it.p1<60? `Margen bajo: Ian ahora cuesta ${money(it.p1)}` : ""; }
+function estadoSP(it){ return it.spE || "porPedir"; }
+function textoSP(e){ return (SP_ESTADOS.find(x=>x[0]===e)||SP_ESTADOS[0])[1]; }
+// Días que lleva una línea en "Pedido a Ian"
+function diasPedidoIan(it){ return estadoSP(it)==="pedido" && it.spF && it.spF.pedido? diffDays(hoyISO(), it.spF.pedido) : 0; }
 function fotoHTML(p, cls){ return p && p.img? `<img class="foto ${cls||""}" src="img/${p.id}.jpg" alt="${esc(p.n)}" loading="lazy" width="56" height="56">` : `<span class="foto nofoto ${cls||""}">Sin foto</span>`; }
 function huele(p){
   if(p.huele) return p.huele;
@@ -323,11 +436,12 @@ function catPed(c,p){
 }
 function oroElegible(p){ const o=info(p).oro; if(typeof o==="boolean") return o; if(!p || !p.precios || !costoDe(p,5) || p.t==="C" || p.t==="B") return false; const g=precioDe(p,15)-costoDe(p,5); return g>=60 && g/precioDe(p,15)>=0.10; }
 function tierLabel(pz){ return ["1–4","5–14","15–24","25–49","50–99","100+"][tierIdx(pz)] + " piezas"; }
-function perfById(id){ return perfumes().find(x=>x.id===id); }
+function perfById(id){ return perfumes().find(x=>x.id===id) || (String(id).startsWith("ian-")? ianSolo().find(x=>x.id===id) : undefined); }
 function calcPedido(lines, desc, envCob, envCosto, pzPrecio){
   const pz = lines.reduce((a,l)=>a+(+l.q||0),0), pzP = Math.max(pz, +pzPrecio||0);
   let sub=0, costo=0;
-  const det = lines.map(l=>{ const p=perfById(l.id); const oro = !!(p && pzP>pz && oroElegible(p)); const pr = (l.pm!=null && l.pm!=="")? (+l.pm||0) : p? precioDe(p, oro? pzP : pz) : (+l.precio||0); const c = p? costoDe(p,pz) : 0; sub += pr*l.q; costo += c*l.q; return {l,p,pr,oro}; });
+  // Las líneas sobre pedido (l.sp) usan la escala de sobre pedido y el costo de Ian; no llevan precio Oro
+  const det = lines.map(l=>{ const p=perfById(l.id); const oro = !!(p && !l.sp && pzP>pz && oroElegible(p)); const pr = (l.pm!=null && l.pm!=="")? (+l.pm||0) : p? (l.sp? precioPedido(p, pz) : precioDe(p, oro? pzP : pz)) : (+l.precio||0); const c = p? (l.sp? costoIan(p,pz) : costoDe(p,pz)) : (+l.costo||0); sub += pr*l.q; costo += c*l.q; return {l,p,pr,oro,c}; });
   const total = Math.max(0, sub - (+desc||0)) + (+envCob||0);
   return {pz, sub, costo, total, det, gan: sub - (+desc||0) + (+envCob||0) - (+envCosto||0) - costo};
 }
@@ -674,6 +788,9 @@ function renderClientes(){
   const pedOk = (c,p)=> filtroPed==="todos" || catPed(c,p)[filtroPed];
   if(filtroPed!=="todos") cs = cs.filter(c=>(c.pedidos||[]).some(p=>pedOk(c,p)));
   const hoy = hoyISO();
+  const porPedir = lineasPorPedir(), pzPedir = porPedir.reduce((a,x)=>a+(+x.it.q||0),0);
+  const atrasadas = todosPedidos().reduce((a,x)=>a+(x.p.items||[]).filter(it=>it&&it.sp&&diasPedidoIan(it)>7).length,0);
+  if($("#cIanCuenta")) $("#cIanCuenta").innerHTML = (pzPedir? `${pzPedir} pieza${pzPedir===1?"":"s"} sobre pedido por pedirle a Ian.` : "Nada sobre pedido por pedirle a Ian.") + (atrasadas? ` <span class="pill bad">${atrasadas} línea${atrasadas===1?"":"s"} con más de 7 días en "Pedido a Ian"</span>` : "");
   $("#cLista").innerHTML = (ej? `<p class="pill amber" style="justify-self:start">Estos son ejemplos. Desaparecen cuando agregues tu primer cliente.</p>`:"") + (cs.length? cs.map(c=>{
     const nv = nivelSocio(c), pz = piezasTot(c), e = estadoById(c.estado);
     const total = (c.pedidos||[]).reduce((a,p)=>a+(+p.total||0),0), debe = (c.pedidos||[]).reduce((a,p)=>a+saldo(p),0);
@@ -684,7 +801,7 @@ function renderClientes(){
       return `<div style="border-top:1px solid var(--line);padding-top:8px;display:grid;gap:6px">
         <div class="row between"><span class="meta"><strong style="color:var(--ink)">${fecha(p.fecha)}</strong> · ${esc(p.piezas)} pz · ${money(p.total)}${s>0?` · <strong style="color:var(--warn)">Resta ${money(s)}</strong>`:""}</span>
         <span class="row"><span class="pill ${st.cls}">${st.t}</span>${activa?`<span class="pill good">Garantía hasta ${fecha(v)}</span>${c.ejemplo?"":`<button class="small quiet" data-garantia="${c.id}|${p.id}">Usar garantía</button>`}`: g.usada? `<span class="pill plain">Garantía usada</span>`:""}</span></div>
-        ${p.items&&p.items.length? `<div class="meta">${p.items.map(it=>`${it.q} × ${esc(it.n)} (${money(it.precio)})`).join(" · ")}</div>` : (p.perfumes?`<div class="meta">${esc(p.perfumes)}</div>`:"")}
+        ${p.items&&p.items.length? (p.items.some(it=>!it.sp)? `<div class="meta">${p.items.filter(it=>!it.sp).map(it=>`${it.q} × ${esc(it.n)} (${money(it.precio)})`).join(" · ")}</div>` : "") + lineasSP(c,p) : (p.perfumes?`<div class="meta">${esc(p.perfumes)}</div>`:"")}
         ${loc && +p.semanas? `<div class="meta">Paga en ${p.semanas} semana${+p.semanas===1?"":"s"} de ${money(pagoSemanal(p))} · lleva ${(p.abonos||[]).length} pago${(p.abonos||[]).length===1?"":"s"}${pc?` · próximo: ${fecha(pc)}`:""}</div>`:""}
         ${!loc && fueEnviado(p)? `<div class="meta">Enviado${p.fechaEnvio?" el "+fecha(p.fechaEnvio):""} por ${esc(p.paqueteria||"paquetería")}${p.guia?` · Guía: <strong style="color:var(--ink)">${esc(p.guia)}</strong>`:" · falta número de guía"}</div>`:""}
         ${(p.abonos||[]).length? `<div class="meta">Pagos: anticipo ${money(p.anticipo||0)} · ${p.abonos.map(a=>`${fecha(a.fecha)} ${money(a.monto)}`).join(" · ")}</div>`:""}
@@ -702,6 +819,63 @@ function renderClientes(){
       ${c.ejemplo?"":`<div class="row"><button class="small" data-pedido="${c.id}">Registrar pedido</button><button class="small ghost" data-recom="${c.id}">Recomendar para su estado</button><button class="small quiet" data-editc="${c.id}">Editar</button><button class="small danger" data-delcli="${c.id}">Borrar cliente</button></div>`}
     </div>`;}).join("") : `<p class="empty">No hay clientes con ese filtro.</p>`) + histBorrados(q);
 }
+// Líneas sobre pedido de un pedido: su estado se cambia con un toque (Por pedir → Pedido a Ian → Llegó → Entregado)
+function lineasSP(c, p){
+  const ls = (p.items||[]).map((it,ix)=>({it,ix})).filter(x=>x.it.sp); if(!ls.length) return "";
+  return `<div style="display:grid;gap:6px">${ls.map(({it,ix})=>{
+    const e = estadoSP(it), i = SP_ESTADOS.findIndex(x=>x[0]===e), sig = SP_ESTADOS[i+1], dias = diasPedidoIan(it), tarde = dias>7;
+    const aviso = `¡Hola ${primerNombre(c)}! Ya llegó tu ${it.m? it.m+" ":""}${it.n}. ¿Cuándo te lo entrego?`;
+    return `<div class="row" style="gap:6px;align-items:center;${tarde?"border-left:3px solid var(--bad);padding-left:8px":""}">
+      <span class="meta">${it.q} × ${esc(it.n)} (${money(it.precio)}) · <strong style="color:var(--ink)">Sobre pedido</strong></span>
+      ${sig && !c.ejemplo? `<button class="small ${tarde?"danger":"quiet"}" data-spest="${c.id}|${p.id}|${ix}" title="Toca para pasar a: ${esc(sig[1])}">${esc(textoSP(e))} → ${esc(sig[1])}</button>` : `<span class="pill ${e==="entregado"?"good":"plain"}">${esc(textoSP(e))}</span>`}
+      ${tarde? `<span class="pill bad">${dias} días con Ian: atrasado</span>` : ""}
+      ${e==="llego"? (c.tel? `<a class="btn small" href="${waLink(c.tel, aviso)}" target="_blank" rel="noopener">Avisar al cliente</a>` : `<span class="meta">Para avisarle, agrega su WhatsApp en sus datos.</span>`) : ""}
+    </div>`; }).join("")}</div>`;
+}
+// Líneas sobre pedido que faltan por pedirle a Ian (tuyas y de tu socio)
+function lineasPorPedir(){
+  const out = [];
+  const add = (clientes, mio, quien)=>(clientes||[]).forEach(c=>(c&&c.pedidos||[]).forEach(p=>(p&&p.items||[]).forEach((it,ix)=>{ if(it&&it.sp&&estadoSP(it)==="porPedir") out.push({c,p,it,ix,mio,quien}); })));
+  add(S.clientes, true, yo());
+  Object.values(OTROS).forEach(d=>{ if(d) add(d.clientes, false, d.persona||"Santiago"); });
+  return out;
+}
+function formPedirIan(){
+  const ls = lineasPorPedir(), g = {};
+  ls.forEach(x=>{ const k=x.it.id; if(!g[k]) g[k]={id:k, n:x.it.n, m:x.it.m, q:0}; g[k].q += +x.it.q||0; });
+  const filas = Object.values(g).sort((a,b)=>(a.m+" "+a.n).localeCompare(b.m+" "+b.n,"es"));
+  const pz = filas.reduce((a,f)=>a+f.q,0), t = tierIdx(pz);
+  const costo = filas.reduce((a,f)=>{ const p=perfById(f.id), it=p&&ianDe(p); f.c = it&&it.p1? it.p1*(1-IAN_DESC[t]) : (p? costoDe(p,pz) : 0); f.sinIan = !(it&&it.p1); return a+f.c*f.q; },0);
+  const msg = filas.length? "Hola Ian, te encargo: " + filas.map(f=>`${f.q} ${f.m} ${f.n}`.replace(/\s+/g," ").trim()).join(", ") + "." : "";
+  const mias = ls.filter(x=>x.mio).length, otras = ls.length - mias, socio = (ls.find(x=>!x.mio)||{}).quien || "tu socio";
+  const desc = pz>=5? `Son ${pz} piezas: con 5 piezas obtienes 10% de descuento${t>1? ` (y con ${pz} ya es ${Math.round(IAN_DESC[t]*100)}%)` : ""}. Ya está en el costo.` : pz? `Con ${5-pz} pieza${5-pz===1?"":"s"} más llegas a 5: con 5 piezas obtienes 10% de descuento.` : "";
+  abrir(`<h3 id="ovTitle">Lo que le debo pedir a Ian</h3>
+    ${filas.length? `<p class="meta">Junta las líneas sobre pedido que están en "Por pedir"${otras? ` (incluye ${otras} de ${esc(socio)})`:""}.${IAN.fecha? ` Precios de Ian al ${fecha(IAN.fecha)}.`:""}</p>
+    <div class="list">${filas.map(f=>`<div class="row between"><span><strong>${f.q} × ${esc(f.n)}</strong> <span class="meta">· ${esc(f.m)}</span>${f.sinIan?` <span class="pill plain">No está en el catálogo de Ian</span>`:""}</span><span class="num">${money(f.c*f.q)}</span></div>`).join("")}</div>
+    <div class="res"><div><small>Piezas</small><b>${pz}</b></div><div><small>Costo con Ian (${esc(tierLabel(pz))})</small><b>${money(costo)}</b></div></div>
+    ${desc? `<p class="note">${esc(desc)}</p>`:""}
+    <label for="ianMsg">Mensaje para Ian<textarea id="ianMsg" rows="3" style="width:100%">${esc(msg)}</textarea></label>
+    <div class="row" style="justify-content:flex-end;flex-wrap:wrap"><button type="button" class="ghost" data-copiarian>Copiar mensaje</button>${mias? `<button type="button" data-marcarian>Marcar como pedidos a Ian${otras?` (las ${mias} tuyas)`:""}</button>`:""}<button type="button" class="quiet" data-cerrar>Cerrar</button></div>
+    ${otras? `<p class="meta">Las ${otras} línea${otras===1?"":"s"} de ${esc(socio)} las marca ${esc(socio)} desde su cuenta.</p>`:""}`
+    : `<p class="empty">No hay perfumes sobre pedido por pedirle a Ian.</p><div class="row" style="justify-content:flex-end"><button type="button" class="quiet" data-cerrar>Cerrar</button></div>`}`);
+}
+document.addEventListener("click", e=>{
+  let b;
+  if(e.target.closest("#btnPedirIan")) formPedirIan();
+  else if(e.target.closest("[data-copiarian]")){ copiar($("#ianMsg").value); }
+  else if(e.target.closest("[data-marcarian]")){
+    const hoy = hoyISO(); let n = 0;
+    lineasPorPedir().filter(x=>x.mio).forEach(x=>{ x.it.spE = "pedido"; x.it.spF = Object.assign({}, x.it.spF, {pedido:hoy}); n++; });
+    save(); cerrar(); renderAll(); toast(`${n} línea${n===1?"":"s"} marcada${n===1?"":"s"} como pedida${n===1?"":"s"} a Ian`);
+  }
+  else if((b=e.target.closest("[data-spest]"))){
+    const [cid,pid,ix] = b.dataset.spest.split("|"); const c=S.clientes.find(x=>x.id===cid), p=c&&c.pedidos.find(x=>x.id===pid), it=p&&p.items[+ix];
+    if(!it || !it.sp) return;
+    const i = SP_ESTADOS.findIndex(x=>x[0]===estadoSP(it)), sig = SP_ESTADOS[i+1]; if(!sig) return;
+    it.spE = sig[0]; it.spF = Object.assign({}, it.spF, {[sig[0]]: hoyISO()});
+    save(); renderAll(); toast(`${it.n}: ${sig[1]}`);
+  }
+});
 function histCancelados(c){
   const cs = c.cancelados||[]; if(!cs.length) return "";
   return `<div style="border-top:1px dashed var(--line);padding-top:8px;opacity:.65;display:grid;gap:4px"><span class="meta"><strong>Pedidos cancelados (historial)</strong></span>${cs.slice().sort((a,b)=>(b.cancelado||"").localeCompare(a.cancelado||"")).map(p=>`<span class="meta"><s>${p.fecha?fecha(p.fecha):""} · ${esc(p.piezas||"")} pz · ${money(p.total)}</s> · ${esc(p.perfumes||"")} · cancelado el ${p.cancelado?fecha(p.cancelado):""}${p.canceladoPor?" por "+esc(p.canceladoPor):""}</span>`).join("")}</div>`;
@@ -767,7 +941,8 @@ function formCliente(c){
 function formPedido(c, ped){
   const ed = !!ped, loc = entregaDe(c)==="local";
   ped = ped || {fecha:hoyISO(), items:[], anticipo:0, descuento:0, envioCobrado:0, envioCosto:0, notas:""};
-  let lines = (ped.items||[]).map(it=>({id:it.id, n:it.n, m:it.m, q:it.q, precio:it.precio, pm:it.pm}));
+  let lines = (ped.items||[]).map(it=>({id:it.id, n:it.n, m:it.m, q:it.q, precio:it.precio, pm:it.pm, costo:it.costo, sp:it.sp, spE:it.spE, spF:it.spF}));
+  let antTocado = ed; // en pedidos nuevos, el anticipo sugerido se llena solo hasta que lo cambies
   const semOpts = `<option value="0">Ya pagó todo / no aplica</option>` + [1,2,3,4,5,6,8,10,12].map(n=>`<option value="${n}">${n} semana${n===1?"":"s"}</option>`).join("");
   abrir(`<h3 id="ovTitle">${ed?"Editar pedido":"Nuevo pedido"} de ${esc(c.nombre)}</h3>
   <p class="meta">${loc? "Cliente local: entrega en persona." : "Cliente de fuera: envío por paquetería."} Lo cambias en los datos del cliente.</p>
@@ -787,6 +962,7 @@ function formPedido(c, ped){
       <label for="fpPago">¿Cómo va el pago?<select id="fpPago"><option value="liquido">Ya liquidó (pagó todo)</option><option value="anticipo">Dio anticipo</option><option value="nada">No ha pagado nada</option></select></label>
       <label for="fpAnt" id="fpAntL">Anticipo recibido ($)<input id="fpAnt" type="number" inputmode="decimal" min="0" value="${+ped.anticipo||0}"></label>
     </div>
+    <p class="meta" id="fpSug" hidden></p>
     ${loc? `<div class="card" style="padding:12px">
       <label for="fpEntregado">¿Ya le entregaste el perfume?<select id="fpEntregado"><option value="no">No, todavía no</option><option value="si">Sí, ya se lo di</option></select></label>
       <div class="fields" id="fpEntBox">
@@ -819,10 +995,15 @@ function formPedido(c, ped){
   const resumen = ()=>{
     const r = calcPedido(lines, v("#fpDesc"), v("#fpEnvCob"), v("#fpEnvCosto"), pzOro());
     $("#fpLines").innerHTML = lines.length? r.det.map((d,ix)=>`<div class="line">
-      <div><strong>${esc(d.l.n)}</strong> <span class="meta">· ${esc(d.l.m)}</span>${d.l.pm!=null&&d.l.pm!==""?` <span class="pill amber">Precio especial</span>`:(d.oro?` <span class="pill amber">Precio Oro</span>`:"")}<br><span class="meta num">${money(d.pr*d.l.q)} en total${d.p&&d.p.stock!=null&&(d.p.stock-(ed?0:d.l.q))<0?` · <span style="color:var(--bad)">No te alcanza el stock</span>`:""}</span>
-      <label class="meta" style="display:flex;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap">Precio c/u $<input type="number" min="0" step="5" inputmode="numeric" value="${d.pr}" data-lpi="${ix}" style="width:96px" aria-label="Precio por pieza de ${esc(d.l.n)}">${d.l.pm!=null&&d.l.pm!==""&&d.p?`<button type="button" class="small quiet" data-lpr="${ix}">Volver a ${money(precioDe(d.p, d.oro? Math.max(r.pz,pzOro()) : r.pz))}</button>`:""}</label></div>
+      <div><strong>${esc(d.l.n)}</strong> <span class="meta">· ${esc(d.l.m)}</span>${d.l.sp?` <span class="pill plain">Sobre pedido · ${esc(textoSP(estadoSP(d.l)))}</span>`:""}${d.l.pm!=null&&d.l.pm!==""?` <span class="pill amber">Precio especial</span>`:(d.oro?` <span class="pill amber">Precio Oro</span>`:"")}<br><span class="meta num">${money(d.pr*d.l.q)} en total${!d.l.sp&&d.p&&d.p.stock!=null&&(d.p.stock-(ed?0:d.l.q))<0?` · <span style="color:var(--bad)">No te alcanza el stock</span>`:""}${d.l.sp&&d.p&&margenBajo(d.p)?` · <span style="color:var(--warn)">${esc(margenBajo(d.p))}</span>`:""}</span>
+      <label class="meta" style="display:flex;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap">Precio c/u $<input type="number" min="0" step="5" inputmode="numeric" value="${d.pr}" data-lpi="${ix}" style="width:96px" aria-label="Precio por pieza de ${esc(d.l.n)}">${d.l.pm!=null&&d.l.pm!==""&&d.p?`<button type="button" class="small quiet" data-lpr="${ix}">Volver a ${money(d.l.sp? precioPedido(d.p, r.pz) : precioDe(d.p, d.oro? Math.max(r.pz,pzOro()) : r.pz))}</button>`:""}</label></div>
       <span class="qty"><button type="button" class="small quiet" data-lq="${ix}|-1" aria-label="Quitar una pieza">−</button><input type="number" min="0" value="${d.l.q}" data-lqi="${ix}" aria-label="Piezas de ${esc(d.l.n)}"><button type="button" class="small quiet" data-lq="${ix}|1" aria-label="Agregar una pieza">+</button></span>
     </div>`).join("") : `<p class="empty">Busca y agrega perfumes arriba.</p>`;
+    // Anticipo sugerido: 50% de las líneas sobre pedido (se puede cambiar)
+    const spVal = r.det.filter(d=>d.l.sp).reduce((a,d)=>a+d.pr*d.l.q,0), sug = Math.ceil(spVal*0.5/5)*5;
+    if(sug>0 && !antTocado && $("#fpPago").value==="anticipo") $("#fpAnt").value = sug;
+    $("#fpSug").hidden = !(sug>0);
+    if(sug>0) $("#fpSug").innerHTML = `Lleva perfumes sobre pedido por ${money(spVal)}: te sugiero un anticipo de <strong>${money(sug)}</strong> (50%). <button type="button" class="small quiet" data-usarsug="${sug}">Usar ${money(sug)}</button>`;
     const modoPago = $("#fpPago").value, ant = antDe(r);
     $("#fpAntL").style.display = modoPago==="anticipo"? "" : "none";
     const resta = Math.max(0, r.total - ant - pagAb);
@@ -844,19 +1025,27 @@ function formPedido(c, ped){
   };
   const buscar = ()=>{
     const q = ($("#fpBuscar").value||"").toLowerCase().trim();
-    const ps = perfumes().filter(p=>!q || (p.n+" "+p.m).toLowerCase().includes(q)).sort((a,b)=>(agotado(a)-agotado(b)) || (a.m+" "+a.n).localeCompare(b.m+" "+b.n,"es"));
-    $("#fpCuenta").textContent = q? `${ps.length} encontrados` : `${ps.length} perfumes · baja con la rueda del mouse`;
-    $("#fpRes").innerHTML = ps.length? ps.map(p=>`<div class="result"><span class="row" style="flex-wrap:nowrap;align-items:center">${fotoHTML(p,"sm")}<span><strong>${esc(p.n)}</strong> <span class="meta">· ${esc(p.m)}${p.ml?" · "+esc(p.ml):""}</span><br><span class="meta num">${money(precioDe(p,1))} · ${money(precioDe(p,5))} desde 5 pz</span> ${agotado(p)?`<span class="pill bad">Sin existencia</span>`:(p.stock!=null?(p.stock<=0&&p.pv>0?`<span class="pill amber">Preventa: ${p.pv}</span>`:`<span class="pill good">Tienes: ${p.stock}</span>`):"")}</span></span><button type="button" class="small" data-addp="${p.id}">Agregar</button></div>`).join("") : `<p class="empty">No encontré ese perfume en tu catálogo.</p>`;
+    // Tu stock y todo el catálogo de Ian juntos: primero lo que tienes, luego sobre pedido y al final lo que Ian no tiene
+    const orden = {stock:0, ultimas:0, pedido:1, sinprov:2};
+    const ps = catalogoCompleto().filter(p=>!q || (p.n+" "+p.m).toLowerCase().includes(q)).map(p=>({p, mv:modoVenta(p)})).sort((a,b)=>(orden[a.mv.tipo]-orden[b.mv.tipo]) || (a.p.m+" "+a.p.n).localeCompare(b.p.m+" "+b.p.n,"es"));
+    $("#fpCuenta").textContent = (q? `${ps.length} encontrados` : `${ps.length} perfumes (tu stock y el catálogo de Ian) · baja con la rueda del mouse`) + (IAN.fecha? ` · Precios de Ian al ${fecha(IAN.fecha)}` : "");
+    $("#fpRes").innerHTML = ps.length? ps.map(({p,mv})=>{ const sp = mv.tipo==="pedido"||mv.tipo==="sinprov", mb = sp? margenBajo(p) : "";
+      return `<div class="result"><span class="row" style="flex-wrap:nowrap;align-items:center">${fotoHTML(p,"sm")}<span><strong>${esc(p.n)}</strong> <span class="meta">· ${esc(p.m)}${p.ml?" · "+esc(p.ml):""}</span><br><span class="meta num">${money(precioVenta(p,1))}${sp? " · igual de 5 a 14 pz" : ` · ${money(precioDe(p,5))} desde 5 pz`}</span> <span class="pill ${mv.cls}">${esc(mv.txt)}</span>${mb?` <span class="meta" style="color:var(--warn)">${esc(mb)}</span>`:""}</span></span>${mv.tipo==="sinprov"? `<button type="button" class="small quiet" disabled title="Ian no lo tiene ahora">Sin existencia</button>` : `<button type="button" class="small" data-addp="${p.id}">Agregar</button>`}</div>`; }).join("") : `<p class="empty">No encontré ese perfume en tu catálogo ni en el de Ian.</p>`;
   };
   $("#fpBuscar").addEventListener("input", buscar); buscar();
   $("#fPed").addEventListener("click", e=>{
     let b;
-    if((b=e.target.closest("[data-addp]"))){ const p=perfById(b.dataset.addp); const l=lines.find(x=>x.id===p.id); if(l) l.q++; else lines.push({id:p.id,n:p.n,m:p.m,q:1}); resumen(); toast(`${p.n} agregado`); }
+    if((b=e.target.closest("[data-addp]"))){ const p=perfById(b.dataset.addp); if(!p) return; const mv=modoVenta(p);
+      if(mv.tipo==="sinprov"){ toast("Ian no lo tiene ahora: no se puede agregar"); return; }
+      const sp = mv.tipo==="pedido"; // si no lo tienes en stock, la línea se marca sola como sobre pedido
+      const l=lines.find(x=>x.id===p.id && !!x.sp===sp); if(l) l.q++; else lines.push(sp? {id:p.id,n:p.n,m:p.m,q:1,sp:true,spE:"porPedir"} : {id:p.id,n:p.n,m:p.m,q:1});
+      resumen(); toast(`${p.n} agregado${sp?" · sobre pedido":""}`); }
+    else if((b=e.target.closest("[data-usarsug]"))){ $("#fpPago").value="anticipo"; $("#fpAnt").value=b.dataset.usarsug; antTocado=true; resumen(); }
     else if((b=e.target.closest("[data-lpr]"))){ const ix=+b.dataset.lpr; if(lines[ix]) delete lines[ix].pm; resumen(); }
     else if((b=e.target.closest("[data-lq]"))){ const [ix,d]=b.dataset.lq.split("|").map(Number); lines[ix].q=Math.max(0,lines[ix].q+d); if(!lines[ix].q) lines.splice(ix,1); resumen(); }
   });
   $("#fPed").addEventListener("change", e=>{ const pi=e.target.closest("[data-lpi]"); if(pi){ const ix=+pi.dataset.lpi; if(lines[ix]) lines[ix].pm = Math.max(0, +pi.value||0); } const i=e.target.closest("[data-lqi]"); if(i){ const ix=+i.dataset.lqi; if(lines[ix]){ lines[ix].q=Math.max(0,+i.value||0); if(!lines[ix].q) lines.splice(ix,1); } } setTimeout(resumen,0); });
-  $("#fPed").addEventListener("input", e=>{ if(e.target.matches("#fpDesc,#fpEnvCob,#fpEnvCosto,#fpAnt")) resumen(); });
+  $("#fPed").addEventListener("input", e=>{ if(e.target.matches("#fpAnt")) antTocado = true; if(e.target.matches("#fpDesc,#fpEnvCob,#fpEnvCosto,#fpAnt")) resumen(); });
   $("#fpPago").addEventListener("change", resumen);
   resumen();
   $("#fPed").addEventListener("submit", ev=>{
@@ -864,7 +1053,8 @@ function formPedido(c, ped){
     if(!lines.length){ toast("Agrega al menos un perfume"); return; }
     const r = calcPedido(lines, v("#fpDesc"), v("#fpEnvCob"), v("#fpEnvCosto"), pzOro());
     const data = {vend: $("#fpVend")? $("#fpVend").value : yo(), oro: $("#fpOro")? $("#fpOro").checked : undefined, comprado: $("#fpComprado").checked? (ped.comprado || hoyISO()) : null, fecha:$("#fpFecha").value, entrega: loc? "local":"paqueteria",
-      items: r.det.map(d=>{ const o={id:d.l.id, n:d.l.n, m:d.l.m, q:d.l.q, precio:d.pr}; if(d.l.pm!=null && d.l.pm!=="") o.pm=+d.l.pm; return o; }), piezas:r.pz, subtotal:r.sub, descuento:+v("#fpDesc")||0,
+      items: r.det.map(d=>{ const o={id:d.l.id, n:d.l.n, m:d.l.m, q:d.l.q, precio:d.pr, costo:Math.round(d.c||0)}; if(d.l.pm!=null && d.l.pm!=="") o.pm=+d.l.pm;
+        if(d.l.sp){ o.sp=true; o.spE=d.l.spE||"porPedir"; if(d.l.spF) o.spF=d.l.spF; } return o; }), piezas:r.pz, subtotal:r.sub, descuento:+v("#fpDesc")||0,
       envioCobrado:+v("#fpEnvCob")||0, envioCosto:+v("#fpEnvCosto")||0, total:r.total, costo:Math.round(r.costo), ganancia:Math.round(r.gan),
       anticipo:antDe(r), notas:$("#fpNotas").value.trim(), perfumes: r.det.map(d=>d.l.n+(d.l.q>1?" x"+d.l.q:"")).join(", ")};
     if(loc){ const ent=$("#fpEntregado").value==="si"; Object.assign(data,{entregado:ent, fechaEntrega: ent? $("#fpFechaEnt").value : null, semanas: ent && $("#fpPago").value!=="liquido"? (+$("#fpSemanas").value||0) : 0}); }
@@ -938,7 +1128,10 @@ const PAGADOR = ["Caja del negocio","Braulio","Santiago"];
 const FIN_KEYS = ["gastos","pagosIan","restocks","prestamos","abonosPrestamo","abiertos","ventasDec","abonosDec"];
 function finz(){ S.finanzas = S.finanzas || {}; FIN_KEYS.forEach(k=>{ if(!Array.isArray(S.finanzas[k])) S.finanzas[k]=[]; }); return S.finanzas; }
 function todasFin(){ const out={borrados:[]}; FIN_KEYS.forEach(k=>out[k]=[]); const add=(f,quien,mio)=>{ if(!f) return; FIN_KEYS.forEach(k=>(f[k]||[]).forEach(x=>{ if(!x) return; const o=Object.assign({_quien:quien, _mio:mio, _tipo:k}, x); if(x.borrado) out.borrados.push(o); else out[k].push(o); })); }; add(finz(), yo(), true); Object.values(OTROS).forEach(d=>{ if(d) add(d.finanzas, d.persona||"Santiago", false); }); return out; }
-function restockPorPerfume(){ const m={}; const add=f=>((f&&f.restocks)||[]).filter(r=>r&&!r.yaEnStock&&!r.borrado).forEach(r=>(r.items||[]).forEach(it=>{ if(it&&it.id) m[it.id]=(m[it.id]||0)+(+it.q||0); })); add(S.finanzas); Object.values(OTROS).forEach(d=>add(d&&d.finanzas)); return m; }
+// Las piezas de un restock marcadas "para pedidos sobre pedido" (it.paraPedido) no se suman al stock: ya están vendidas
+function restockPorPerfume(){ const m={}; const add=f=>((f&&f.restocks)||[]).filter(r=>r&&!r.yaEnStock&&!r.borrado).forEach(r=>(r.items||[]).forEach(it=>{ if(it&&it.id) m[it.id]=(m[it.id]||0)+Math.max(0,(+it.q||0)-(+it.paraPedido||0)); })); add(S.finanzas); Object.values(OTROS).forEach(d=>add(d&&d.finanzas)); return m; }
+// Piezas sobre pedido que esperan llegar de Ian (Por pedir o Pedido a Ian), tuyas y de tu socio
+function spPendientes(){ const m={}; const add=cl=>(cl||[]).forEach(c=>(c&&c.pedidos||[]).forEach(p=>(p&&p.items||[]).forEach(it=>{ if(it&&it.sp&&it.id&&["porPedir","pedido"].includes(estadoSP(it))) m[it.id]=(m[it.id]||0)+(+it.q||0); }))); add(S.clientes); Object.values(OTROS).forEach(d=>add(d&&d.clientes)); return m; }
 function estadoPrestamo(pr, abonos){ const total=+pr.monto||0, pag=abonos.filter(a=>a.prestamo===pr.id).reduce((x,a)=>x+(+a.monto||0),0); return {total, pag, resta:Math.max(0,total-pag)}; }
 function pagadoRestock(r, pagos){ return pagos.filter(p=>p.restock===r.id).reduce((a,p)=>a+(+p.monto||0),0); }
 function estadoRestock(r, pagos){
@@ -1001,7 +1194,7 @@ function renderGastos(){
     const pz = (r.items||[]).reduce((a,i)=>a+(+i.q||0),0);
     return `<div class="item ${e.resta<=0?"okk": e.atrasado?"due":"soon"}" style="display:grid;gap:6px">
       <div class="row between"><strong>Restock del ${fecha(r.fecha)} · ${pz} pieza${pz===1?"":"s"}</strong><span class="pill ${e.resta<=0?"good": e.atrasado?"bad":"warn"}">${e.resta<=0? "Pagado" : e.atrasado? "Pago atrasado" : "Debemos "+money(e.resta)}</span></div>
-      <div class="meta">${r.yaEnStock? "Compra del stock inicial: estas piezas ya estaban en tu inventario. " : ""}${esc((r.items||[]).map(i=>i.q+" × "+i.n).join(", "))}</div>
+      <div class="meta">${r.yaEnStock? "Compra del stock inicial: estas piezas ya estaban en tu inventario. " : ""}${esc((r.items||[]).map(i=>i.q+" × "+i.n+(+i.paraPedido? ` (${i.paraPedido} para pedidos sobre pedido)` : "")).join(", "))}</div>
       <div class="prog"><i style="width:${pct}%"></i></div>
       <div class="row between" style="flex-wrap:wrap;gap:6px"><span class="num">Total ${money(e.total)} · pagado ${money(e.pag)} · resta <strong>${money(e.resta)}</strong></span>
         <span class="meta">${e.sem? `${e.sem} semana${e.sem===1?"":"s"} de ${money(e.semanal)}` : "De contado"}${e.prox? ` · próximo pago ${fecha(e.prox)} por ${money(e.proxMonto)}` : ""}</span></div>
@@ -1138,13 +1331,17 @@ function formAbonoPrestamo(pid, todo){
 }
 function formRestock(){
   let lines = [];
-  const lista = perfumes().slice().sort((a,b)=>(a.m+a.n).localeCompare(b.m+b.n));
-  const costoDe = p=>Array.isArray(p.costo)? +p.costo[0]||0 : (+p.costo||0);
+  // Tu stock y, si hay pedidos sobre pedido de perfumes que solo están en Ian, también esos
+  const spPend = spPendientes();
+  const lista = perfumes().concat(ianSolo().filter(p=>spPend[p.id])).sort((a,b)=>(a.m+a.n).localeCompare(b.m+b.n));
+  const costoDe = p=>p.ian? (p.ianItem.p1||0) : Array.isArray(p.costo)? +p.costo[0]||0 : (+p.costo||0);
+  // Cuántas piezas de este perfume son para pedidos sobre pedido (no se suman al stock)
+  const paraPedidoDe = (id, q)=>{ const ya = lines.filter(l=>l.id===id).reduce((a,l)=>a+(+l.paraPedido||0),0); return Math.max(0, Math.min(q, (spPend[id]||0) - ya)); };
   abrir(`<h3 id="ovTitle">Agregar restock (compra a Ian)</h3>
   <form id="fRestock" style="display:grid;gap:12px">
     <p class="meta">Agrega los perfumes que compraron. Las piezas se suman a tu stock al guardar.</p>
     <div class="fields">
-      <label for="rsPerf">Perfume<select id="rsPerf"><option value="">Elige un perfume…</option>${lista.map(p=>`<option value="${p.id}">${esc(p.m+" · "+p.n)}</option>`).join("")}<option value="__nuevo">+ Perfume nuevo (no está en la lista)</option></select></label>
+      <label for="rsPerf">Perfume<select id="rsPerf"><option value="">Elige un perfume…</option>${lista.map(p=>`<option value="${p.id}">${esc(p.m+" · "+p.n)}${spPend[p.id]? ` (${spPend[p.id]} sobre pedido)` : ""}</option>`).join("")}<option value="__nuevo">+ Perfume nuevo (no está en la lista)</option></select></label>
       <label for="rsQ">Piezas<input id="rsQ" type="number" inputmode="numeric" min="1" value="1"></label>
       <label for="rsC">Costo por pieza ($)<input id="rsC" type="number" inputmode="decimal" min="0" step="any"></label>
     </div>
@@ -1174,7 +1371,7 @@ function formRestock(){
   let semManual = false;
   const total = ()=>lines.reduce((a,l)=>a+l.q*l.costo,0);
   const resumen = ()=>{
-    $("#rsLines").innerHTML = lines.length? lines.map((l,i)=>`<div class="item row between" style="gap:8px"><span><strong>${l.q} × ${esc(l.n)}</strong> <span class="meta">${esc(l.m)}${l.nuevo?" · nuevo":""} · ${money(l.costo)} c/u</span></span><span class="row" style="gap:8px"><span class="num">${money(l.q*l.costo)}</span><button type="button" class="small quiet" data-rsdel="${i}">Quitar</button></span></div>`).join("") : `<p class="empty">Todavía no agregas perfumes.</p>`;
+    $("#rsLines").innerHTML = lines.length? lines.map((l,i)=>`<div class="item row between" style="gap:8px"><span><strong>${l.q} × ${esc(l.n)}</strong> <span class="meta">${esc(l.m)}${l.nuevo?" · nuevo":""} · ${money(l.costo)} c/u</span>${spPend[l.id]? `<br><label class="meta" style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">Para pedidos sobre pedido (no se suman a tu stock): <input type="number" min="0" max="${l.q}" value="${+l.paraPedido||0}" data-rspp="${i}" style="width:72px" aria-label="Piezas de ${esc(l.n)} para pedidos sobre pedido"></label>` : ""}</span><span class="row" style="gap:8px"><span class="num">${money(l.q*l.costo)}</span><button type="button" class="small quiet" data-rsdel="${i}">Quitar</button></span></div>`).join("") : `<p class="empty">Todavía no agregas perfumes.</p>`;
     const t = total(), ant = Math.min(t, +$("#rsAnt").value||0), sem = +$("#rsSem").value||0;
     if(!semManual) $("#rsSemM").value = sem? Math.ceil((t-ant)/sem) : "";
     $("#rsSemM").disabled = !sem; $("#rsPrimer").disabled = !sem;
@@ -1188,11 +1385,12 @@ function formRestock(){
     if(v==="__nuevo"){
       const n=$("#rsNn").value.trim(), m=$("#rsNm").value.trim(); if(!n){ toast("Escribe el nombre del perfume nuevo"); return; }
       lines.push({nuevo:true, id:"x"+uid(), n, m, q, costo:c, g:$("#rsNg").value, t:$("#rsNt").value, p1:+$("#rsNp").value||0});
-    } else { const p=lista.find(x=>x.id===v); const ex=lines.find(l=>l.id===v); if(ex){ ex.q+=q; ex.costo=c; } else lines.push({id:v, n:p.n, m:p.m, q, costo:c}); }
+    } else { const p=lista.find(x=>x.id===v); const ex=lines.find(l=>l.id===v); if(ex){ ex.paraPedido = (+ex.paraPedido||0) + paraPedidoDe(v, q); ex.q+=q; ex.costo=c; } else lines.push({id:v, n:p.n, m:p.m, q, costo:c, paraPedido:paraPedidoDe(v, q)}); }
     $("#rsPerf").value=""; $("#rsQ").value=1; $("#rsC").value=""; $("#rsNuevo").style.display="none"; ["#rsNn","#rsNm","#rsNp"].forEach(s=>$(s).value="");
     resumen();
   });
   $("#fRestock").addEventListener("click", e=>{ const b=e.target.closest("[data-rsdel]"); if(b){ lines.splice(+b.dataset.rsdel,1); resumen(); } });
+  $("#fRestock").addEventListener("change", e=>{ const el=e.target.closest("[data-rspp]"); if(!el) return; const l=lines[+el.dataset.rspp]; if(l){ l.paraPedido = Math.max(0, Math.min(l.q, Math.floor(+el.value||0))); resumen(); } });
   $("#rsSemM").addEventListener("input", ()=>{ semManual=true; resumen(); });
   ["#rsAnt"].forEach(s=>$(s).addEventListener("input", resumen));
   $("#rsSem").addEventListener("change", ()=>{ semManual=false; resumen(); });
@@ -1204,12 +1402,13 @@ function formRestock(){
     S.extra = S.extra||[];
     lines.filter(l=>l.nuevo).forEach(l=>{ const p1 = l.p1 || Math.ceil(l.costo*1.25/50)*50; const p2 = Math.round(p1*0.94/50)*50 || p1;
       S.extra.push({id:l.id, n:l.n, m:l.m, t:l.t, g:l.g, fam:["amaderado"], int:2, cmin:1, cmax:3, dem:2, pr: p1<700?1: p1<1300?2:3, oc:["dia","cita"], huele:"—", comp:"", precios:[p1,p2,p2,p2,p2,p2], costo:[l.costo,l.costo,l.costo,l.costo,l.costo,l.costo], compra:0, img:0}); });
-    const r = {id:uid(), fecha:$("#rsFecha").value, items:lines.map(l=>({id:l.id, n:l.n, m:l.m, q:l.q, costo:l.costo})), total:t, anticipo:ant, semanas:sem, pagoSemanal: sem? (+$("#rsSemM").value||Math.ceil((t-ant)/sem)) : 0, primerPago: sem? $("#rsPrimer").value : null, notas:$("#rsNotas").value.trim(), por:yo()};
+    const r = {id:uid(), fecha:$("#rsFecha").value, items:lines.map(l=>{ const o={id:l.id, n:l.n, m:l.m, q:l.q, costo:l.costo}; if(+l.paraPedido>0) o.paraPedido=Math.min(l.q, +l.paraPedido); return o; }), total:t, anticipo:ant, semanas:sem, pagoSemanal: sem? (+$("#rsSemM").value||Math.ceil((t-ant)/sem)) : 0, primerPago: sem? $("#rsPrimer").value : null, notas:$("#rsNotas").value.trim(), por:yo()};
     const archivos = [...($("#rsArch").files||[])];
     f.restocks.push(r);
     if(archivos.length) adjuntarNotas(r, archivos);
     if(ant>0) f.pagosIan.push({id:uid(), restock:r.id, monto:ant, pagadoPor:$("#rsQuien").value, fecha:r.fecha, notas:"Pago el día de la compra", por:yo()});
-    saveFinanzas(); cerrar(); renderAll(); toast(`Restock guardado: ${lines.reduce((a,l)=>a+l.q,0)} piezas sumadas a tu stock`);
+    const pzSP = lines.reduce((a,l)=>a+Math.min(l.q, +l.paraPedido||0),0);
+    saveFinanzas(); cerrar(); renderAll(); toast(`Restock guardado: ${lines.reduce((a,l)=>a+l.q,0)-pzSP} piezas sumadas a tu stock${pzSP? ` · ${pzSP} para pedidos sobre pedido` : ""}`);
   });
 }
 document.addEventListener("click", e=>{
@@ -1776,19 +1975,33 @@ function renderCalc(){
 }
 
 /* ===================== CATALOGO ===================== */
+let filtroDisp = "todos";
 function renderCatalogo(){
   const q = ($("#pBuscar").value||"").toLowerCase(), g = $("#pGenero").value, t = $("#pTipo").value;
   const soloOro = $("#pOro").checked;
-  const ps = perfumes().filter(p=>(p.n+" "+p.m).toLowerCase().includes(q) && (!g || p.g===g) && (!t || p.t===t) && (!soloOro || oroElegible(p)));
-  const sinCosto = perfumes().filter(p=>!costoDe(p,1)).length, sinStock = perfumes().filter(agotado).length;
-  const conMk = perfumes().filter(p=>(info(p).mercado||p.fra)), arriba = conMk.filter(p=>precioDe(p,1)>(info(p).mercado||p.fra)).length;
-  $("#pResumen").textContent = `${ps.length} de ${perfumes().length} perfumes · ${sinStock} sin existencia (no se recomiendan) · ${sinCosto} sin costo del proveedor · ${conMk.length} con precio de mercado, ${arriba} arriba del mercado`;
+  const enDisp = p=>{ if(filtroDisp==="todos") return true; const sp=esSobrePedido(p); return filtroDisp==="pedido"? sp : !sp; };
+  const ps = catalogoCompleto().filter(p=>(p.n+" "+p.m).toLowerCase().includes(q) && (!g || p.g===g) && (!t || p.t===t) && (!soloOro || (!p.ian && oroElegible(p))) && enDisp(p))
+    .sort((a,b)=>(esSobrePedido(a)-esSobrePedido(b)) || (!!a.ian - !!b.ian) || (a.m+" "+a.n).localeCompare(b.m+" "+b.n,"es"));
+  const tuyos = perfumes(), todos = catalogoCompleto();
+  const sinCosto = tuyos.filter(p=>!costoDe(p,1)).length, enStock = todos.filter(p=>!esSobrePedido(p)).length, sobrePed = todos.length - enStock;
+  const conMk = tuyos.filter(p=>(info(p).mercado||p.fra)), arriba = conMk.filter(p=>precioDe(p,1)>(info(p).mercado||p.fra)).length;
+  $("#pIan").textContent = IAN.fecha? `Precios de Ian al ${fecha(IAN.fecha)} · ${IAN.items.length} perfumes en su catálogo` : (navigator.onLine? "Cargando el catálogo de Ian…" : "Sin internet: el catálogo de Ian se carga cuando haya señal");
+  $("#pResumen").textContent = `${ps.length} de ${todos.length} perfumes · ${enStock} en stock · ${sobrePed} sobre pedido · ${sinCosto} de tu stock sin costo del proveedor · ${conMk.length} con precio de mercado, ${arriba} arriba del mercado`;
   const ei = +$("#pEscala").value, EL = ["1–4","5–14","15–24","25–49","50–99","100+"][ei] + " pz", pzE = TIER_MIN[ei];
+  const G = {H:"Hombre",M:"Mujer",U:"Unisex"};
+  // Fila de un perfume que solo está en Ian: precio de sobre pedido y costo de Ian, sin campos para editar
+  const filaIan = p=>{ const mv=modoVenta(p), it=p.ianItem, pE=precioPedido(p,pzE), cE=it.p1*(1-IAN_DESC[ei]), gE=pE-cE, mb=margenBajo(p);
+    return `<tr><td><div class="row" style="flex-wrap:nowrap;align-items:flex-start;min-width:220px">${fotoHTML(p)}<div><strong>${esc(p.n)}</strong><br><span class="meta">${esc(p.m)}${p.ml?" · "+esc(p.ml):""} · ${G[p.g]||""}</span><br><span class="pill ${mv.cls}">${esc(mv.txt)}</span>${mb?`<br><span class="pill warn">${esc(mb)}</span>`:""}</div></div></td>
+      <td class="meta">De Ian</td><td class="meta">—</td><td class="num"><strong>${pE?money(pE):"—"}</strong></td><td class="num">${money(cE)} <span class="meta">con Ian</span></td>
+      <td class="num"><span style="color:${gE>=0?"var(--good)":"var(--bad)"}">${money(gE)}</span></td><td class="num"><span class="pill plain">${Math.round(gE/cE*100)}%</span></td>
+      ${ei===0? `<td class="num">${money(precioRegla5(it.p1))}</td><td class="meta">—</td>` : ""}<td class="meta">0</td><td class="meta">—</td><td class="meta">—</td></tr>`; };
   $("#pTabla").innerHTML = `<thead><tr><th>Perfume</th><th>Tipo</th><th>Estilo</th><th>Tu precio ${esc(EL)}</th><th>Lo que pagaste</th><th>Ganancia ${esc(EL)}</th><th>% sobre costo</th>${ei===0?"<th>Precio con tu regla</th><th>Precio de mercado</th>":""}<th>Tienes</th><th>Agotado</th><th>Precio Oro</th></tr></thead><tbody>` +
-    ps.map(p=>{ const i=info(p), pr=p.precios||[], c1=costoDe(p,1), cE=costoDe(p,pzE), pE=precioDe(p,pzE);
+    ps.map(p=>{ if(p.ian) return filaIan(p);
+      const mv=modoVenta(p), spP=mv.tipo==="pedido"||mv.tipo==="sinprov", mb=margenBajo(p);
+      const i=info(p), pr=p.precios||[], c1=costoDe(p,1), cE=spP? costoIan(p,pzE) : costoDe(p,pzE), pE=spP? precioPedido(p,pzE) : precioDe(p,pzE);
       const mk = i.mercado || p.fra || 0, gE = (cE&&pE)? pE-cE : null, mg = gE!=null? Math.round(gE/cE*100) : null, pR = c1? precioRegla(c1) : null, dif = (pR&&pr[0])? pr[0]-pR : 0;
-      const st = p.stock==null? `<span class="meta">No está en su lista</span>` : p.stock<=0? (p.pv>0? `` : `<span class="pill bad">Se acabó</span>`) : `<span class="pill good">${p.stock}</span>`;
-      return `<tr><td><div class="row" style="flex-wrap:nowrap;align-items:flex-start;min-width:220px">${fotoHTML(p)}<div><strong>${esc(p.n)}</strong>${p.nuevo?` <span class="pill good">Nuevo</span>`:""}<br><span class="meta">${esc(p.m)}${p.ml?" · "+esc(p.ml):""} · ${{H:"Hombre",M:"Mujer",U:"Unisex"}[p.g]}</span>${p.comp?`<br><span class="meta">Se compara con ${esc(p.comp)}</span>`:""}</div></div></td>
+      const st = p.stock==null? `<span class="meta">0</span>` : p.stock<=0? (p.pv>0? `` : `<span class="pill bad">Se acabó</span>`) : `<span class="pill good">${p.stock}</span>`;
+      return `<tr><td><div class="row" style="flex-wrap:nowrap;align-items:flex-start;min-width:220px">${fotoHTML(p)}<div><strong>${esc(p.n)}</strong>${p.nuevo?` <span class="pill good">Nuevo</span>`:""}<br><span class="meta">${esc(p.m)}${p.ml?" · "+esc(p.ml):""} · ${{H:"Hombre",M:"Mujer",U:"Unisex"}[p.g]}</span>${p.comp?`<br><span class="meta">Se compara con ${esc(p.comp)}</span>`:""}<br><span class="pill ${mv.cls}">${esc(mv.txt)}</span>${mb?`<br><span class="pill warn">${esc(mb)}</span>`:""}</div></div></td>
       <td>${TIPO[p.t]||""}</td><td class="meta">${p.fam.map(f=>FAM[f]||f).join(", ")}</td>
       <td class="num"><strong>${pE?money(pE):"—"}</strong></td>
       <td>${ei===0? `<input type="number" inputmode="decimal" aria-label="Costo ${esc(p.n)}" data-cat="${p.id}" data-k="costo" value="${i.costo||""}" placeholder="${p.costo?p.costo[0]:""}">` : `<span class="num">${cE?money(cE):"—"}</span>`}</td>
@@ -1855,6 +2068,7 @@ $("#pGenero").addEventListener("change", renderCatalogo);
 $("#pTipo").addEventListener("change", renderCatalogo);
 $("#pOro").addEventListener("change", renderCatalogo);
 $("#pEscala").addEventListener("change", renderCatalogo);
+document.querySelectorAll("[data-pdisp]").forEach(b=>b.addEventListener("click", ()=>{ filtroDisp = b.dataset.pdisp; document.querySelectorAll("[data-pdisp]").forEach(x=>x.setAttribute("aria-pressed", x===b?"true":"false")); renderCatalogo(); }));
 document.querySelectorAll("#v-calculadora input").forEach(i=>i.addEventListener("input", ()=>{ if(i.id==="kPiezas") calcPerfume(); renderCalc(); }));
 $("#kPerf").addEventListener("change", ()=>{ calcPerfume(); renderCalc(); });
 
@@ -1865,7 +2079,8 @@ function normalizar(){
 }
 function seguro(fn){ try{ fn(); }catch(e){ console.error(e); } }
 function todosPedidos(){ const out=[]; const add=(cl,dueno,mio)=>(cl||[]).forEach(c=>(c&&c.pedidos||[]).forEach(pd=>{ if(pd) out.push({c, p:pd, vend: pd.vend || c.vend || dueno, mio}); })); add((S.clientes||[]).concat((S.borrados||[]).filter(c=>!c.sinEntregar)), yo(), true); Object.values(OTROS).forEach(d=>{ if(d) add((d.clientes||[]).concat((d.borrados||[]).filter(c=>c&&!c.sinEntregar)), d.persona||"Santiago", false); }); return out; }
-function existencias(){ const v={}; Object.values(OTROS).forEach(d=>((d&&d.clientes)||[]).concat(((d&&d.borrados)||[]).filter(c=>c&&!c.sinEntregar)).forEach(c=>(c&&c.pedidos||[]).forEach(pd=>(pd&&pd.items||[]).forEach(it=>{ if(it&&it.id) v[it.id]=(v[it.id]||0)+(+it.q||0); })))); (S.clientes||[]).concat((S.borrados||[]).filter(c=>!c.sinEntregar)).forEach(c=>(c.pedidos||[]).forEach(pd=>(pd.items||[]).forEach(it=>{ if(it.id) v[it.id]=(v[it.id]||0)+(+it.q||0); }))); const rq = restockPorPerfume(), ab = abiertosPorPerfume(); perfumes().forEach(p=>{ if(p.compra!=null || rq[p.id]) p.stock=(+p.compra||0)+(rq[p.id]||0)-(v[p.id]||0)-(ab[p.id]||0); }); }
+// Las líneas sobre pedido (it.sp) no descuentan del stock ni se publican en stock_publico
+function existencias(){ const v={}; Object.values(OTROS).forEach(d=>((d&&d.clientes)||[]).concat(((d&&d.borrados)||[]).filter(c=>c&&!c.sinEntregar)).forEach(c=>(c&&c.pedidos||[]).forEach(pd=>(pd&&pd.items||[]).forEach(it=>{ if(it&&it.id&&!it.sp) v[it.id]=(v[it.id]||0)+(+it.q||0); })))); (S.clientes||[]).concat((S.borrados||[]).filter(c=>!c.sinEntregar)).forEach(c=>(c.pedidos||[]).forEach(pd=>(pd.items||[]).forEach(it=>{ if(it.id&&!it.sp) v[it.id]=(v[it.id]||0)+(+it.q||0); }))); const rq = restockPorPerfume(), ab = abiertosPorPerfume(); perfumes().forEach(p=>{ if(p.compra!=null || rq[p.id]) p.stock=(+p.compra||0)+(rq[p.id]||0)-(v[p.id]||0)-(ab[p.id]||0); }); }
 let vSocio = null;
 function renderVentas(){
   if(!vSocio) vSocio = yo();
@@ -1875,9 +2090,12 @@ function renderVentas(){
   $("#vSync").textContent = saveMode!=="db"? "Sin conexión a la cuenta: solo ves lo de este navegador, así que el stock de tu socio no se está sumando." : (n? "Conectado: el stock incluye las ventas de los dos." : "Conectado. Cuando tu socio abra este artefacto con su cuenta y registre ventas, aparecerán aquí y se descontarán del stock.");
   const ps = todosPedidos().filter(x=>vSocio==="todos" || x.vend===vSocio).sort((a,b)=>(b.p.fecha||"").localeCompare(a.p.fecha||""));
   const sum = f=>ps.reduce((a,x)=>a+(+f(x)||0),0);
-  const pz = sum(x=>x.p.piezas || (x.p.items||[]).reduce((a,i)=>a+(+i.q||0),0)), tot = sum(x=>x.p.total), gan = sum(x=>x.p.ganancia), deb = sum(x=>saldo(x.p));
+  // Sobre pedido: cuenta como venta hasta que la línea se marca Entregado
+  const sp = p=>{ let pend=0, pzPend=0, ganSP=0, ganSPpend=0; (p.items||[]).forEach(it=>{ if(!it||!it.sp) return; const g=((+it.precio||0)-(+it.costo||0))*(+it.q||0); if(estadoSP(it)==="entregado") ganSP+=g; else { pend+=(+it.precio||0)*(+it.q||0); pzPend+=(+it.q||0); ganSPpend+=g; } }); return {pend, pzPend, ganSP, ganSPpend}; };
+  const pz = sum(x=>(x.p.piezas || (x.p.items||[]).reduce((a,i)=>a+(+i.q||0),0)) - sp(x.p).pzPend), tot = sum(x=>(+x.p.total||0) - sp(x.p).pend), deb = sum(x=>saldo(x.p));
+  const ganSP = sum(x=>sp(x.p).ganSP), ganStock = sum(x=>(+x.p.ganancia||0) - sp(x.p).ganSP - sp(x.p).ganSPpend), porEntregar = sum(x=>sp(x.p).pend);
   const mes = hoyISO().slice(0,7), pm = ps.filter(x=>(x.p.fecha||"").startsWith(mes));
-  $("#vTiles").innerHTML = [[ps.length,"pedidos"],[pz,"piezas vendidas"],[money(tot),"vendido"],[money(gan),"ganancia"],[money(deb),"por cobrar"],[money(pm.reduce((a,x)=>a+(+x.p.total||0),0)),"vendido este mes"]].map(([v,t])=>`<div class="tile"><b>${v}</b><span>${t}</span></div>`).join("");
+  $("#vTiles").innerHTML = [[ps.length,"pedidos"],[pz,"piezas vendidas"],[money(tot),"vendido"],[money(ganStock),"ganancia · stock"],[money(ganSP),"ganancia · sobre pedido"],[money(deb),"por cobrar"],[money(pm.reduce((a,x)=>a+(+x.p.total||0)-sp(x.p).pend,0)),"vendido este mes"]].concat(porEntregar? [[money(porEntregar),"sobre pedido por entregar (aún no cuenta)"]] : []).map(([v,t])=>`<div class="tile"><b>${v}</b><span>${t}</span></div>`).join("");
   $("#vLista").innerHTML = ps.length? ps.map(x=>{ const p=x.p, d=saldo(p); return `<div class="item"><div class="row between"><strong>${esc(x.c.nombre||"Cliente")}${x.c.borrado?` <span class="pill plain">Cliente borrado el ${fecha(x.c.borrado)}</span>`:""}</strong><span class="meta">${p.fecha? fecha(p.fecha):""}${vSocio==="todos"? " · "+esc(x.vend):""}</span></div><div class="meta">${esc(p.perfumes || (p.items||[]).map(i=>i.n+(i.q>1?" x"+i.q:"")).join(", "))}</div><div class="row between"><span class="num">${money(p.total)} · ganancia ${money(p.ganancia)}</span>${d>0? `<span class="pill amber">Debe ${money(d)}</span>` : `<span class="pill good">Pagado</span>`}</div>${x.mio? "" : `<p class="meta">Registrado desde la cuenta de ${esc(x.vend)}</p>`}</div>`; }).join("") : `<p class="empty">${vSocio==="todos"? "Todavía no hay ventas registradas." : "Todavía no hay ventas de "+esc(vSocio)+"."}</p>`;
 }
 document.addEventListener("click", e=>{
@@ -1886,7 +2104,7 @@ document.addEventListener("click", e=>{
   else if((b=e.target.closest("[data-yo]"))){ S.cfg = S.cfg||{}; S.cfg.persona = b.dataset.yo; vSocio = b.dataset.yo; save(); renderAll(); toast("Ahora registras como "+b.dataset.yo); }
 });
 function renderAll(){ normalizar(); existencias(); [renderHoy, renderSocios, renderCompras, renderEstado, renderAroma].forEach(seguro); if(aromaModo==="may") seguro(renderMayoreo); [renderClientes, renderVentas, renderGastos, renderDecants, renderMensajes, renderCalc, renderCatalogo].forEach(seguro); }
-seguro(fillSelects); seguro(route); initStore().catch(e=>console.error(e));
+seguro(fillSelects); seguro(route); cargarSitio(); cargarIan(); initStore().catch(e=>console.error(e));
 
 /* parallax: el titular se mueve más lento que el fondo; las nubes siguen ligeramente el mouse */
 (function(){ if(matchMedia("(prefers-reduced-motion: reduce)").matches) return;

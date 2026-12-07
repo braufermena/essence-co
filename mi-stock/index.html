@@ -479,6 +479,7 @@ section.view.on>*:nth-child(2){animation-delay:.08s} section.view.on>*:nth-child
   <div class="seg" role="group" aria-label="Filtrar por pedido" style="justify-self:start">
     <button data-fp="todos" aria-pressed="true">Todos los pedidos</button><button data-fp="porEnviar" aria-pressed="false">Por entregar o enviar</button><button data-fp="enviados" aria-pressed="false">Ya enviados</button><button data-fp="semanas" aria-pressed="false">Pagando a semanas</button><button data-fp="liquidados" aria-pressed="false">Ya liquidaron</button>
   </div>
+  <div class="row" style="align-items:center;gap:10px"><button class="ghost" id="btnPedirIan">Lo que le debo pedir a Ian</button><span class="meta" id="cIanCuenta"></span></div>
   <div class="list" id="cLista"></div>
 </section>
 
@@ -633,6 +634,10 @@ section.view.on>*:nth-child(2){animation-delay:.08s} section.view.on>*:nth-child
     <select id="pTipo" aria-label="Filtrar por tipo" style="width:auto"><option value="">Todos los tipos</option><option value="A">Árabe</option><option value="D">Diseñador</option><option value="C">Cuba</option><option value="B">Body mist</option></select>
     <label for="pEscala" style="width:auto">Ver precios de<select id="pEscala" style="width:auto"><option value="0">1–4 piezas</option><option value="1">5–14 piezas</option><option value="2">15–24 piezas</option><option value="3">25–49 piezas</option><option value="4">50–99 piezas</option><option value="5">100+ piezas</option></select></label>
     <label class="row" style="font-weight:500;color:var(--ink);flex-wrap:nowrap;width:auto"><input type="checkbox" id="pOro" style="width:auto"> Solo perfumes con Precio Oro</label></div>
+  <div class="row" style="align-items:center;gap:10px">
+    <div class="seg" role="group" aria-label="Disponibilidad"><button data-pdisp="todos" aria-pressed="true">Todos</button><button data-pdisp="stock" aria-pressed="false">En stock</button><button data-pdisp="pedido" aria-pressed="false">Sobre pedido</button></div>
+    <span class="meta" id="pIan"></span></div>
+  <p class="meta">Sobre pedido: lo que se te acabó y todo el catálogo de Ian. De 1 a 14 piezas cuesta lo mismo y desde 15 baja como en essenceyco.com (−5.5%, −9%, −11% y −13%). Si el perfume no tiene precio, se calcula con tu regla de márgenes sobre el costo de Ian. Al registrar un pedido no descuenta de tu stock.</p>
   <p class="meta" id="pResumen"></p>
   <div class="card scroll"><table class="t" id="pTabla"></table></div>
   <p class="note">El estilo (fresco, dulce, etc.) lo calculé a partir de las notas de cada perfume. "Se compara con" indica el perfume de diseñador al que más se le parece según reseñas de usuarios; dilo así al cliente, sin decir que es el mismo.</p>
@@ -643,7 +648,7 @@ section.view.on>*:nth-child(2){animation-delay:.08s} section.view.on>*:nth-child
 <div class="overlay" id="ov" role="dialog" aria-modal="true" aria-labelledby="ovTitle"><div class="sheet" id="ovBody"></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="config.js?b=1795819942"></script>
+<script src="config.js?b=1796680000"></script>
 <script type="module">
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 const C = window.ESSENCE_CONFIG || {};
@@ -743,7 +748,7 @@ async function arrancar(session){
   window.__SB__ = sb; window.__UID__ = uid;
   $l("login").remove();
   const b=$l("btnSalir"); b.style.display=""; b.onclick=async()=>{ await sb.auth.signOut(); location.reload(); };
-  const sc=document.createElement("script"); sc.src="app.js?b=1795819942"; document.body.appendChild(sc);
+  const sc=document.createElement("script"); sc.src="app.js?b=1796680000"; document.body.appendChild(sc);
   setTimeout(publicarStock, 8000);
 }
 $l("loginForm").addEventListener("submit", async ev=>{
