@@ -637,7 +637,7 @@ section.view.on>*:nth-child(2){animation-delay:.08s} section.view.on>*:nth-child
   <div class="row" style="align-items:center;gap:10px">
     <div class="seg" role="group" aria-label="Disponibilidad"><button data-pdisp="todos" aria-pressed="true">Todos</button><button data-pdisp="stock" aria-pressed="false">En stock</button><button data-pdisp="pedido" aria-pressed="false">Sobre pedido</button></div>
     <span class="meta" id="pIan"></span></div>
-  <p class="meta">Sobre pedido: lo que se te acabó y todo el catálogo de Ian. De 1 a 14 piezas cuesta lo mismo y desde 15 baja como en essenceyco.com (−5.5%, −9%, −11% y −13%). Si el perfume no tiene precio, se calcula con tu regla de márgenes sobre el costo de Ian. Al registrar un pedido no descuenta de tu stock.</p>
+  <p class="meta">Sobre pedido: lo que se te acabó y todo el catálogo de Ian. Cada escala (1–4, 5–14, 15–24…) es tu regla de márgenes sobre lo que te cuesta con Ian en esa misma escala, así siempre ganas tu margen. Si Ian no tiene el costo, se queda el precio que ya tenía. Al registrar un pedido no descuenta de tu stock.</p>
   <p class="meta" id="pResumen"></p>
   <div class="card scroll"><table class="t" id="pTabla"></table></div>
   <p class="note">El estilo (fresco, dulce, etc.) lo calculé a partir de las notas de cada perfume. "Se compara con" indica el perfume de diseñador al que más se le parece según reseñas de usuarios; dilo así al cliente, sin decir que es el mismo.</p>
@@ -648,7 +648,7 @@ section.view.on>*:nth-child(2){animation-delay:.08s} section.view.on>*:nth-child
 <div class="overlay" id="ov" role="dialog" aria-modal="true" aria-labelledby="ovTitle"><div class="sheet" id="ovBody"></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="config.js?b=1796690000"></script>
+<script src="config.js?b=1796700000"></script>
 <script type="module">
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 const C = window.ESSENCE_CONFIG || {};
@@ -753,7 +753,7 @@ async function arrancar(session){
   window.__SB__ = sb; window.__UID__ = uid;
   $l("login").remove();
   const b=$l("btnSalir"); b.style.display=""; b.onclick=async()=>{ await sb.auth.signOut(); location.reload(); };
-  const sc=document.createElement("script"); sc.src="app.js?b=1796690000"; document.body.appendChild(sc);
+  const sc=document.createElement("script"); sc.src="app.js?b=1796700000"; document.body.appendChild(sc);
   setTimeout(publicarStock, 8000);
 }
 $l("loginForm").addEventListener("submit", async ev=>{

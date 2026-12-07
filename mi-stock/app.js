@@ -289,19 +289,18 @@ function esSobrePedido(p){ const t=modoVenta(p).tipo; return t==="pedido" || t==
 function precioRegla5(c){ return Math.ceil(Math.max(c*(1+margenRegla(c)), c+minRegla(c))/5)*5; }
 // Lo que te cuesta con Ian según las piezas (si no está en Ian, tu costo de siempre)
 function costoIan(p, pz){ const it=ianDe(p); if(it && it.p1) return it.p1*(1-IAN_DESC[tierIdx(pz||1)]); return costoDe(p, pz); }
-// Escala de sobre pedido (la misma del sitio): de 5 a 14 piezas cuesta igual que de 1 a 4; desde 15 baja con los
-// porcentajes que usa essenceyco.com en sus sobre pedido (mediana de sus 30 perfumes): −5.5%, −9%, −11% y −13%.
-// Si essenceyco.com ya lo vende sobre pedido y no está en tu catálogo, se usa la escala del sitio tal cual.
-const SP_PCT = [0, 0, .055, .09, .11, .13];
-// Un agotado se trata igual que uno que solo está en Ian: no conserva su precio de antes.
-//  · Con costo de Ian: 1–4 piezas = tu regla sobre el costo de 1 pieza con Ian hoy; 5–14 igual.
-//    Desde 15 piezas, los porcentajes de SP_PCT, pero ningún nivel abajo de tu regla sobre el costo de Ian en ese nivel.
-//  · Sin costo de Ian: el precio que ya tenía (el tuyo o el del sitio) y el aviso "Sin costo de Ian: revisa el precio".
+// Escala de sobre pedido. Un agotado se trata igual que uno que solo está en Ian: no conserva su precio de antes.
+//  · Con costo de Ian: cada nivel es tu regla de márgenes sobre lo que te cuesta con Ian en ese mismo nivel
+//    (1–4: p1, 5–14: p1 × 0.90, 15–24: × 0.85, 25–49: × 0.82, 50–99: × 0.80, 100+: × 0.78). Siempre ganas tu margen.
+//    Si por el redondeo un nivel saliera más caro que el anterior, se usa el del anterior.
+//  · Sin costo de Ian: se deja la escala que ya tenía (la tuya o la del sitio) con el aviso "Sin costo de Ian: revisa el precio".
+const SP_PCT = [0, 0, .055, .09, .11, .13]; // solo para los que no tienen costo de Ian ni escala del sitio
 function preciosPedido(p){
   const it = ianDe(p);
   if(it && it.p1){
-    const base = precioRegla5(it.p1);
-    return SP_PCT.map((x,t)=>Math.min(base, Math.max(Math.ceil(base*(1-x)/5)*5, precioRegla5(it.p1*(1-IAN_DESC[t])))));
+    const out = [];
+    IAN_DESC.forEach((d,t)=>{ const pr = precioRegla5(it.p1*(1-d)); out.push(t? Math.min(out[t-1], pr) : pr); });
+    return out;
   }
   const sitio = !(p.precios&&p.precios[0]) && precioSitio(p);
   if(sitio) return sitio.slice();
@@ -1040,7 +1039,7 @@ function formPedido(c, ped){
     const ps = catalogoCompleto().filter(p=>!q || (p.n+" "+p.m).toLowerCase().includes(q)).map(p=>({p, mv:modoVenta(p)})).sort((a,b)=>(orden[a.mv.tipo]-orden[b.mv.tipo]) || (a.p.m+" "+a.p.n).localeCompare(b.p.m+" "+b.p.n,"es"));
     $("#fpCuenta").textContent = (q? `${ps.length} encontrados` : `${ps.length} perfumes (tu stock y el catálogo de Ian) · baja con la rueda del mouse`) + (IAN.fecha? ` · Precios de Ian al ${fecha(IAN.fecha)}` : "");
     $("#fpRes").innerHTML = ps.length? ps.map(({p,mv})=>{ const sp = mv.tipo==="pedido"||mv.tipo==="sinprov", mb = sp? margenBajo(p) : "";
-      return `<div class="result"><span class="row" style="flex-wrap:nowrap;align-items:center">${fotoHTML(p,"sm")}<span><strong>${esc(p.n)}</strong> <span class="meta">· ${esc(p.m)}${p.ml?" · "+esc(p.ml):""}</span><br><span class="meta num">${money(precioVenta(p,1))}${sp? " · igual de 5 a 14 pz" : ` · ${money(precioDe(p,5))} desde 5 pz`}</span> <span class="pill ${mv.cls}">${esc(mv.txt)}</span>${mb?` <span class="meta" style="color:var(--warn)">${esc(mb)}</span>`:""}</span></span>${mv.tipo==="sinprov"? `<button type="button" class="small quiet" disabled title="Ian no lo tiene ahora">Sin existencia</button>` : `<button type="button" class="small" data-addp="${p.id}">Agregar</button>`}</div>`; }).join("") : `<p class="empty">No encontré ese perfume en tu catálogo ni en el de Ian.</p>`;
+      return `<div class="result"><span class="row" style="flex-wrap:nowrap;align-items:center">${fotoHTML(p,"sm")}<span><strong>${esc(p.n)}</strong> <span class="meta">· ${esc(p.m)}${p.ml?" · "+esc(p.ml):""}</span><br><span class="meta num">${money(precioVenta(p,1))} · ${money(precioVenta(p,5))} desde 5 pz</span> <span class="pill ${mv.cls}">${esc(mv.txt)}</span>${mb?` <span class="meta" style="color:var(--warn)">${esc(mb)}</span>`:""}</span></span>${mv.tipo==="sinprov"? `<button type="button" class="small quiet" disabled title="Ian no lo tiene ahora">Sin existencia</button>` : `<button type="button" class="small" data-addp="${p.id}">Agregar</button>`}</div>`; }).join("") : `<p class="empty">No encontré ese perfume en tu catálogo ni en el de Ian.</p>`;
   };
   $("#fpBuscar").addEventListener("input", buscar); buscar();
   $("#fPed").addEventListener("click", e=>{
