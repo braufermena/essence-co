@@ -1134,7 +1134,7 @@ document.addEventListener("click", e=>{
 /* ===================== GASTOS, PAGOS A IAN Y RESTOCK ===================== */
 const CAT_GASTO = ["Envíos y paquetería","Empaque y etiquetas","Publicidad","Transporte y gasolina","Sueldos","Decants y frascos","Comisiones","Otro"];
 const PAGADOR = ["Caja del negocio","Braulio","Santiago"];
-const FIN_KEYS = ["gastos","pagosIan","restocks","prestamos","abonosPrestamo","abiertos","ventasDec","abonosDec"];
+const FIN_KEYS = ["gastos","pagosIan","restocks","prestamos","abonosPrestamo","abiertos","ventasDec","abonosDec","negocios","consignas","cortes"];
 function finz(){ S.finanzas = S.finanzas || {}; FIN_KEYS.forEach(k=>{ if(!Array.isArray(S.finanzas[k])) S.finanzas[k]=[]; }); return S.finanzas; }
 function todasFin(){ const out={borrados:[]}; FIN_KEYS.forEach(k=>out[k]=[]); const add=(f,quien,mio)=>{ if(!f) return; FIN_KEYS.forEach(k=>(f[k]||[]).forEach(x=>{ if(!x) return; const o=Object.assign({_quien:quien, _mio:mio, _tipo:k}, x); if(x.borrado) out.borrados.push(o); else out[k].push(o); })); }; add(finz(), yo(), true); Object.values(OTROS).forEach(d=>{ if(d) add(d.finanzas, d.persona||"Santiago", false); }); return out; }
 // Las piezas de un restock marcadas "para pedidos sobre pedido" (it.paraPedido) no se suman al stock: ya están vendidas
@@ -1178,7 +1178,7 @@ function renderGastos(){
   const prestado = F.prestamos.reduce((a,p)=>a+(+p.monto||0),0);
   const devuelto = F.abonosPrestamo.filter(a=>F.prestamos.some(p=>p.id===a.prestamo)).reduce((a,x)=>a+(+x.monto||0),0);
   const prestPend = Math.max(0, prestado - devuelto);
-  const cobradoDec = F.ventasDec.reduce((a,v)=>a+(+v.pagado||0),0) + F.abonosDec.filter(x=>F.ventasDec.some(v=>v.id===x.venta)).reduce((a,x)=>a+(+x.monto||0),0);
+  const cobradoDec = F.ventasDec.filter(v=>!v.corte).reduce((a,v)=>a+(+v.pagado||0),0) + F.abonosDec.filter(x=>F.ventasDec.some(v=>v.id===x.venta)).reduce((a,x)=>a+(+x.monto||0),0) + F.cortes.reduce((a,x)=>a+(+x.entregado||0),0); // en negocios cuenta lo que entregaron en cada corte
   const queda = cobrado + cobradoDec - pagIanCaja - gastCaja - prestPend;
   const prox0 = proxs[0];
   $("#gCaja").innerHTML = `<div class="row between" style="flex-wrap:wrap;gap:8px"><h3>Dinero que nos queda</h3><span class="pill ${queda<0?"bad":"good"}">${queda<0? "Faltan "+money(-queda) : "Disponible"}</span></div>
@@ -1468,7 +1468,10 @@ function proxPaga(){ const dp=+decCfg().diaPaga, d=new Date(hoyISO()+"T12:00:00"
 function precioDec(a, ml){ const ov = ml===5? a.precio5 : a.precio10; if(+ov) return +ov; const r=reglaDec(a.perfume, a.costo, a.ml); return ml===5? r.p5 : r.p10; }
 function costoMlDec(a){ return (+a.costo||0) / Math.max(1, +a.ml||100); }
 function costoDec(a, ml){ const c=decCfg(); return costoMlDec(a)*(ml+(+c.merma||0)) + (ml===5? +c.frasco5 : +c.frasco10) + (+c.etiqueta||0) + (+c.bolsa||0); }
-function usadoAbierto(a, ventas){ const c=decCfg(); let ml=0; ventas.forEach(v=>(v.items||[]).forEach(it=>{ if(it.abierto===a.id) ml += (+it.q||0)*((+it.ml||0)+(+c.merma||0)); })); return ml + (+a.ajuste||0); }
+function usadoAbierto(a, ventas){ const c=decCfg(); let ml=0; ventas.forEach(v=>(v.items||[]).forEach(it=>{ if(it.abierto===a.id) ml += (+it.q||0)*((+it.ml||0)+(+c.merma||0)); }));
+  // decants que están en un negocio (consignación): ya salieron del frasco, pero todavía no son venta
+  consigEnNegocio().forEach(x=>{ if(x.abiertoId===a.id) ml += (+x.ml||0)+(+c.merma||0); });
+  return ml + (+a.ajuste||0); }
 function pagadoDec(v, abonos){ return (+v.pagado||0) + abonos.filter(x=>x.venta===v.id).reduce((s,x)=>s+(+x.monto||0),0); }
 function abiertosPorPerfume(){ const m={}; const add=f=>((f&&f.abiertos)||[]).forEach(a=>{ if(a&&!a.borrado&&a.perfume) m[a.perfume]=(m[a.perfume]||0)+1; }); add(S.finanzas); Object.values(OTROS).forEach(d=>add(d&&d.finanzas)); return m; }
 let dMesSel = null;
@@ -1478,9 +1481,9 @@ function renderDecants(){
   if(!dMesSel) dMesSel=mes;
   const vent=F.ventasDec, abs=F.abonosDec;
   const piezas = v=>(v.items||[]).reduce((s,i)=>s+(+i.q||0),0);
-  const ganV = v=>(v.items||[]).reduce((s,i)=>s+(+i.q||0)*((+i.precio||0)-(+i.costo||0)),0);
+  const ganV = v=>(v.items||[]).reduce((s,i)=>s+(+i.q||0)*((+i.precio||0)-(+i.costo||0)-(+i.comision||0)),0); // con comisión: precio − costo − comisión
   const vMes=vent.filter(v=>(v.fecha||"").startsWith(mes)), vHoy=vent.filter(v=>v.fecha===hoy);
-  const fiado = vent.map(v=>({v, saldo:Math.max(0,(+v.total||0)-pagadoDec(v,abs))})).filter(x=>x.saldo>0.5).sort((a,b)=>(a.v.cobrar||"").localeCompare(b.v.cobrar||""));
+  const fiado = vent.filter(v=>!v.corte).map(v=>({v, saldo:Math.max(0,(+v.total||0)-pagadoDec(v,abs))})).filter(x=>x.saldo>0.5).sort((a,b)=>(a.v.cobrar||"").localeCompare(b.v.cobrar||""));
   const totFiado = fiado.reduce((s,x)=>s+x.saldo,0);
   $("#dTiles").innerHTML = [
     [vHoy.reduce((s,v)=>s+piezas(v),0), `decants vendidos hoy · ${money(vHoy.reduce((s,v)=>s+(+v.total||0),0))}`],
@@ -1520,8 +1523,8 @@ function renderDecants(){
     const tot=vs.reduce((s,v)=>s+(+v.total||0),0), pz=vs.reduce((s,v)=>s+piezas(v),0), lug=[...new Set(vs.map(v=>v.lugar).filter(Boolean))];
     return `<div style="display:grid;gap:6px"><div class="meta"><strong>${fecha(d)}</strong> · ${pz} decants · ${money(tot)} · ganancia ${money(vs.reduce((s,v)=>s+ganV(v),0))}${lug.length?" · "+esc(lug.join(", ")):""}</div>
       ${vs.map(v=>{ const sal=Math.max(0,(+v.total||0)-pagadoDec(v,abs)); return `<div class="item"><div class="row between" style="gap:6px;flex-wrap:wrap"><strong>${(v.items||[]).map(i=>`${i.q} × ${esc(i.n)} ${i.ml} ml`).join(", ")}</strong><span class="num">${money(v.total)}</span></div>
-        <div class="meta">${v.cliente? esc(v.cliente)+" · ":""}${v.lugar? esc(v.lugar)+" · ":""}${sal>0.5? `debe ${money(sal)}` : "pagado"} · vendió ${esc(v.vend||v._quien)}</div>
-        ${v._mio? `<div class="row"><button class="small quiet" data-deldec="ventasDec|${v.id}">Borrar</button></div>`:""}</div>`; }).join("")}</div>`; }).join("")
+        <div class="meta">${v.cliente? esc(v.cliente)+" · ":""}${v.lugar? esc(v.lugar)+" · ":""}${v.corte? `corte del negocio · comisión ${money((v.items||[]).reduce((s,i)=>s+(+i.q||0)*(+i.comision||0),0))}` : sal>0.5? `debe ${money(sal)}` : "pagado"} · vendió ${esc(v.vend||v._quien)}</div>
+        ${v.corte? "" : v._mio? `<div class="row"><button class="small quiet" data-deldec="ventasDec|${v.id}">Borrar</button></div>`:""}</div>`; }).join("")}</div>`; }).join("")
     : `<p class="empty">No hay ventas de decants en este mes.</p>`;
   // lista de precios
   const enStock = perfumes().filter(p=>p.stock!=null && p.stock>0 || F.abiertos.some(a=>!a.terminado&&a.perfume===p.id)).map(p=>{ const ab=F.abiertos.find(a=>!a.terminado&&a.perfume===p.id); const r=reglaDec(p.id, ab? ab.costo : costoDe(p,1), ab? ab.ml : mlDe(p)); return {p,r,ab}; }).sort((x,y)=>x.r.p5-y.r.p5 || x.p.n.localeCompare(y.p.n));
@@ -1652,6 +1655,294 @@ document.addEventListener("click", e=>{
   }
 });
 document.addEventListener("change", e=>{ if(e.target.id==="dMes"){ dMesSel=e.target.value; renderDecants(); } });
+/* ===================== DECANTS EN NEGOCIOS (consignación) ===================== */
+const TIPOS_NEG = ["Barbería","Estética","Boutique","Gimnasio","Otro"];
+const CONSIG_GRUPOS = [
+  {k:"g1", nombre:"Odyssey Mandarin Sky, Odyssey Mega, Jean Lowe Azure, Yara EDP", p5:99, c5:30, p10:169, c10:50},
+  {k:"g2", nombre:"L.12.12 Blanc EDT", p5:119, c5:35, p10:199, c10:60},
+  {k:"g3", nombre:"Toy 2 Pearl", p5:149, c5:45, p10:249, c10:75},
+  {k:"g4", nombre:"Eros Flame EDP", p5:179, c5:55, p10:299, c10:90}];
+// Aromas de la tabla y de las plantillas: palabras que debe tener el nombre (y las que no)
+const AROMAS_CONSIG = {
+  mandarin:{g:"g1", n:"Mandarin Sky", t:["mandarin","sky"], no:["elixir"]},
+  mega:{g:"g1", n:"Odyssey Mega", t:["odyssey","mega"]},
+  azure:{g:"g1", n:"Jean Lowe Azure", t:["jean","lowe","azure"]},
+  yara:{g:"g1", n:"Yara", t:["yara"], no:["candy","moi","tous","elixir"]},
+  l1212:{g:"g2", n:"L.12.12 Blanc", t:["12","blanc"]},
+  toy2:{g:"g3", n:"Toy 2 Pearl", t:["toy","2","pearl"]},
+  eros:{g:"g4", n:"Eros Flame", t:["eros","flame"]}};
+const PLANTILLAS_NEG = {"Barbería":["mandarin","mega","eros","l1212"], "Estética":["yara","toy2","azure","mandarin"], "Boutique":["mandarin","yara","eros","toy2"]};
+const BONO_FRASCO = 50;
+const EST_CONSIG = {enNegocio:"Sigue ahí", vendido:"Vendido", perdido:"Perdido/roto", devuelto:"Me lo llevo"};
+function palabras(m, n){ return String(`${m||""} ${n||""}`).normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean); }
+function aromaConsig(a){ const w=palabras(a.m, a.n); return Object.keys(AROMAS_CONSIG).find(k=>{ const x=AROMAS_CONSIG[k]; return x.t.every(t=>w.includes(t)) && !(x.no||[]).some(t=>w.includes(t)); }) || null; }
+function consigCfg(){ const f=finz(); const o=f.consigCfg || Object.values(OTROS).map(d=>d&&d.finanzas&&d.finanzas.consigCfg).find(Boolean) || {}; const out={}; CONSIG_GRUPOS.forEach(g=>{ out[g.k]=Object.assign({p5:g.p5,c5:g.c5,p10:g.p10,c10:g.c10}, o[g.k]||{}); }); return out; }
+function r5(x){ return Math.round(x/5)*5; }
+// Precio y comisión de consignación para un frasco abierto
+function precioConsig(a, ml){
+  const ar=aromaConsig(a), cfg=consigCfg();
+  if(ar){ const g=cfg[AROMAS_CONSIG[ar].g]; return {precio:+(ml===5? g.p5 : g.p10)||0, comision:+(ml===5? g.c5 : g.c10)||0, sugerido:false}; }
+  const precio=Math.max(ml===5? 99 : 169, r9(precioDec(a, ml)));
+  return {precio, comision:r5(precio*.30), sugerido:true};
+}
+function consigEnNegocio(){ return todasFin().consignas.filter(x=>x.estado==="enNegocio"); }
+function negocioPor(id){ return todasFin().negocios.find(n=>n.id===id); }
+function consigDe(negId, F){ return (F||todasFin()).consignas.filter(x=>x.negocioId===negId); }
+function cortesDe(negId, F){ return (F||todasFin()).cortes.filter(x=>x.negocioId===negId).sort((a,b)=>(a.fecha||"").localeCompare(b.fecha||"") || (a.hora||"").localeCompare(b.hora||"")); }
+function pendienteNeg(negId, F){ const cs=cortesDe(negId, F); return cs.length? (+cs[cs.length-1].pendiente||0) : 0; }
+function proxCorteNeg(n){ return n.proxCorte || null; }
+function restaAbierto(a, F){ return Math.max(0, (+a.ml||0) - usadoAbierto(a, (F||todasFin()).ventasDec)); }
+function abiertosActivos(F){ F=F||todasFin(); return F.abiertos.filter(a=>!a.terminado).map(a=>({a, resta:restaAbierto(a,F)})).sort((x,y)=>(x.a.n||"").localeCompare(y.a.n||"")); }
+function lineaDec(x){ return `${esc(x.n)} ${x.ml} ml`; }
+function agrupar(lista){ const m={}; lista.forEach(x=>{ const k=x.n+"|"+x.ml; (m[k]=m[k]||{n:x.n, ml:x.ml, q:0, precio:0, comision:0}); m[k].q++; m[k].precio+=(+x.precio||0); m[k].comision+=(+x.comision||0); }); return Object.values(m); }
+function txtGrupo(lista){ return agrupar(lista).map(g=>`${g.q} × ${g.n} ${g.ml} ml`).join(", "); }
+let dTab = "mostrador";
+function renderNegocios(){
+  if(!$("#dNeg")) return;
+  document.querySelectorAll("[data-dtab]").forEach(b=>b.setAttribute("aria-pressed", b.dataset.dtab===dTab?"true":"false"));
+  $("#dTabMost").hidden = dTab!=="mostrador"; $("#dNeg").hidden = dTab!=="negocios";
+  const F=todasFin(), hoy=hoyISO(), mes=hoy.slice(0,7), negs=F.negocios.slice().sort((a,b)=>(b.activo!==false)-(a.activo!==false) || (a.nombre||"").localeCompare(b.nombre||""));
+  const en=F.consignas.filter(x=>x.estado==="enNegocio");
+  const porCobrar=negs.reduce((s,n)=>s+pendienteNeg(n.id,F),0);
+  const cMes=F.cortes.filter(x=>(x.fecha||"").startsWith(mes));
+  const vMes=F.ventasDec.filter(v=>v.corte && (v.fecha||"").startsWith(mes));
+  const ganMes=vMes.reduce((s,v)=>s+(v.items||[]).reduce((t,i)=>t+(+i.q||0)*((+i.precio||0)-(+i.costo||0)-(+i.comision||0)),0),0) - cMes.reduce((s,x)=>s+(+x.bono||0),0);
+  $("#nTiles").innerHTML = [
+    [en.length, `decants en negocios · ${money(en.reduce((s,x)=>s+(+x.precio||0),0))} a precio de venta`],
+    [money(porCobrar), "por cobrar en cortes pendientes"],
+    [money(cMes.reduce((s,x)=>s+(+x.totalVendido||0),0)), "vendido en negocios este mes"],
+    [ganMes<0? "−"+money(-ganMes) : money(ganMes), "ganancia de negocios este mes · ya sin comisiones"]
+  ].map(([v,t])=>`<div class="tile"><b>${v}</b><span>${t}</span></div>`).join("");
+  $("#nLista").innerHTML = negs.length? negs.map(n=>{
+    const tiene=en.filter(x=>x.negocioId===n.id), pc=proxCorteNeg(n), dd=pc? diffDays(pc, hoy) : null, pend=pendienteNeg(n.id,F), inactivo=n.activo===false;
+    const cls = inactivo? "" : dd==null? "" : dd<0? "due" : dd<=2? "soon" : "";
+    const corteTxt = pc? (dd<0? `Corte atrasado: era el ${fecha(pc)}` : dd===0? "Corte hoy" : `Próximo corte: ${fecha(pc)}${dd<=2? (dd===1?" (mañana)":" (en 2 días)") : ""}`) : "Sin corte programado";
+    const txtWa = `¡Hola${n.contacto? " "+n.contacto : ""}! Paso el ${pc? fecha(pc) : fecha(addDays(hoy, +n.diasCorte||15))} a hacer el corte de los decants. ¿Te queda bien?`;
+    const wa = waLink(n.tel, txtWa);
+    return `<div class="item ${cls}" style="display:grid;gap:6px;${inactivo?"opacity:.6":""}">
+      <div class="row between" style="flex-wrap:wrap;gap:6px"><strong>${esc(n.nombre)} <span class="meta">${esc(n.tipo||"")}${inactivo?" · inactivo":""}</span></strong><span class="pill ${tiene.length?"plain":"warn"}">${tiene.length} decant${tiene.length===1?"":"s"} · ${money(tiene.reduce((s,x)=>s+(+x.precio||0),0))}</span></div>
+      <div class="meta">${inactivo? "Ya no se le dejan decants" : `<span style="${dd!=null&&dd<0?"color:var(--bad);font-weight:600": dd!=null&&dd<=2?"color:var(--warn);font-weight:600":""}">${corteTxt}</span>`} · corte cada ${+n.diasCorte||15} días${pend? ` · <strong style="color:var(--bad)">te debe ${money(pend)} del corte anterior</strong>`:""}${tiene.length? " · "+esc(txtGrupo(tiene)) : ""}</div>
+      ${n.contacto||n.tel||n.direccion? `<div class="meta">${[n.contacto, n.tel, n.direccion].filter(Boolean).map(esc).join(" · ")}</div>`:""}
+      <div class="row" style="gap:6px;flex-wrap:wrap">${n._mio? `${inactivo? "" : `<button class="small" data-negdejar="${n.id}">Dejar decants</button>`}<button class="small${inactivo?" ghost":""}" data-negcorte="${n.id}" ${tiene.length||pend? "" : "disabled"}>Hacer corte</button>` : `<span class="meta">Lo lleva ${esc(n._quien)}</span>`}
+        ${wa? `<a class="btn small ghost" href="${wa}" target="_blank" rel="noopener">WhatsApp</a>` : ""}<button class="small ghost" data-neghist="${n.id}">Ver historial</button>${n._mio? `<button class="small quiet" data-negedit="${n.id}">Editar</button>` : ""}</div></div>`; }).join("")
+    : `<p class="empty">Todavía no tienes negocios. Usa "Agregar negocio" para registrar una barbería, estética o boutique donde dejes decants.</p>`;
+  // Ranking
+  const vendidas=F.consignas.filter(x=>x.estado==="vendido"||x.estado==="perdido"), hace30=addDays(hoy,-30);
+  const filas=negs.map(n=>{ const vs=vendidas.filter(x=>x.negocioId===n.id), cs=cortesDe(n.id,F), csMes=cs.filter(x=>(x.fecha||"").startsWith(mes));
+    const v30=vs.filter(x=>x.estado==="vendido" && (x.fechaEstado||"")>=hace30).length, desde=n.fecha||(cs[0]&&cs[0].fecha)||hoy;
+    return {n, mesPz:csMes.reduce((s,x)=>s+(x.vendidos||[]).length,0), mes$:csMes.reduce((s,x)=>s+(+x.totalVendido||0),0), totPz:vs.length, tot$:cs.reduce((s,x)=>s+(+x.totalVendido||0),0), v30, revisar: n.activo!==false && diffDays(hoy, desde)>=30 && v30<3}; }).sort((a,b)=>b.tot$-a.tot$);
+  const porTipo={}; vendidas.filter(x=>x.estado==="vendido").forEach(x=>{ const n=negs.find(y=>y.id===x.negocioId); const t=(n&&n.tipo)||"Otro"; porTipo[t]=porTipo[t]||{}; porTipo[t][x.n]=(porTipo[t][x.n]||0)+1; });
+  $("#nRanking").innerHTML = negs.length? `<div style="overflow:auto"><table class="t"><thead><tr><th>Negocio</th><th class="num">Este mes</th><th class="num">Desde que empezó</th><th class="num">Últimos 30 días</th><th></th></tr></thead><tbody>${filas.map(f=>`<tr><td><strong>${esc(f.n.nombre)}</strong> <span class="meta">${esc(f.n.tipo||"")}</span></td><td class="num">${f.mesPz} · ${money(f.mes$)}</td><td class="num">${f.totPz} · ${money(f.tot$)}</td><td class="num">${f.v30} vendido${f.v30===1?"":"s"}</td><td>${f.revisar? `<span class="pill bad">Revisar si conviene seguir</span>` : ""}</td></tr>`).join("")}</tbody></table></div>
+    ${Object.keys(porTipo).length? `<div class="list" style="margin-top:10px">${Object.entries(porTipo).map(([t,m])=>`<div class="meta"><strong>${esc(t)}:</strong> ${Object.entries(m).sort((a,b)=>b[1]-a[1]).slice(0,5).map(([n,q])=>`${esc(n)} (${q})`).join(", ")}</div>`).join("")}</div>` : `<p class="meta" style="margin-top:8px">Cuando hagas cortes, aquí ves qué aromas se venden más en cada tipo de negocio.</p>`}
+    <p class="meta" style="margin-top:8px">"Revisar si conviene seguir" sale cuando un negocio lleva 30 días o más y vendió menos de 3 decants en los últimos 30 días.</p>` : "";
+}
+function formNegocio(n){
+  const edit=!!n; n=n||{tipo:"Barbería", diasCorte:15, activo:true};
+  const tiene=edit? consigDe(n.id).filter(x=>x.estado==="enNegocio").length : 0;
+  abrir(`<h3 id="ovTitle">${edit? "Editar negocio" : "Agregar negocio"}</h3>
+  <form id="fNeg" style="display:grid;gap:10px">
+    <div class="fields">
+      <label for="ngNom">Nombre del negocio<input id="ngNom" required value="${esc(n.nombre||"")}" placeholder="Ej. Barbería El Patrón"></label>
+      <label for="ngTipo">Tipo<select id="ngTipo">${TIPOS_NEG.map(t=>`<option ${t===n.tipo?"selected":""}>${t}</option>`).join("")}</select></label>
+      <label for="ngCon">Contacto<input id="ngCon" value="${esc(n.contacto||"")}" placeholder="Ej. Toño"></label>
+      <label for="ngTel">WhatsApp<input id="ngTel" type="tel" inputmode="tel" value="${esc(n.tel||"")}"></label>
+      <label for="ngDir">Dirección<input id="ngDir" value="${esc(n.direccion||"")}"></label>
+      <label for="ngDias">Corte cada (días)<input id="ngDias" type="number" inputmode="numeric" min="1" step="1" value="${+n.diasCorte||15}"></label>
+      ${edit? `<label for="ngProx">Próximo corte<input id="ngProx" type="date" value="${n.proxCorte||""}"></label>` : ""}
+    </div>
+    <label for="ngNota">Nota<textarea id="ngNota" rows="2">${esc(n.nota||"")}</textarea></label>
+    ${edit? `<label class="row" style="gap:8px;align-items:center;text-transform:none;letter-spacing:0"><input id="ngAct" type="checkbox" style="width:auto" ${n.activo!==false?"checked":""}> Activo (le sigo dejando decants)</label>` : ""}
+    <div class="row between" style="flex-wrap:wrap;gap:8px">${edit? `<button type="button" class="quiet" id="ngBorrar" ${tiene? "disabled title=\"Primero haz el corte y recoge sus decants\"" : ""}>Borrar negocio</button>` : "<span></span>"}
+      <span class="row" style="gap:8px"><button type="button" class="quiet" data-cerrar>Cancelar</button><button type="submit">Guardar</button></span></div>
+    ${edit&&tiene? `<p class="meta">Para borrarlo, primero haz el corte y marca sus ${tiene} decants como vendidos o "Me lo llevo".</p>` : ""}
+  </form>`);
+  if(edit) $("#ngBorrar").addEventListener("click", ev=>{ const b=ev.currentTarget; if(!b.dataset.ok){ b.dataset.ok="1"; b.textContent="¿Seguro? Toca otra vez"; return; }
+    const x=finz().negocios.find(y=>y.id===n.id); if(!x) return; x.borrado=hoyISO(); x.borradoPor=yo(); saveFinanzas(); cerrar(); renderAll(); toast("Negocio borrado: queda en el historial"); });
+  $("#fNeg").addEventListener("submit", ev=>{ ev.preventDefault();
+    const d={nombre:$("#ngNom").value.trim(), tipo:$("#ngTipo").value, contacto:$("#ngCon").value.trim(), tel:$("#ngTel").value.trim(), direccion:$("#ngDir").value.trim(), nota:$("#ngNota").value.trim(), diasCorte:Math.max(1,+$("#ngDias").value||15)};
+    if(!d.nombre){ toast("Escribe el nombre del negocio"); return; }
+    if(edit){ const x=finz().negocios.find(y=>y.id===n.id); if(!x) return; Object.assign(x, d, {activo:$("#ngAct").checked, proxCorte:$("#ngProx").value||null}); }
+    else finz().negocios.push(Object.assign({id:uid(), activo:true, proxCorte:null, fecha:hoyISO(), por:yo()}, d));
+    saveFinanzas(); cerrar(); renderAll(); toast(edit? "Negocio guardado" : `${d.nombre} agregado`); });
+}
+function formConsigCfg(){
+  const cfg=consigCfg();
+  abrir(`<h3 id="ovTitle">Precios de consignación</h3>
+  <form id="fConsig" style="display:grid;gap:10px">
+    <p class="meta">Lo que paga el cliente en el negocio y la comisión que se queda el negocio por cada decant.</p>
+    ${CONSIG_GRUPOS.map(g=>`<fieldset class="card" style="display:grid;gap:8px;padding:12px"><legend class="meta"><strong>${esc(g.nombre)}</strong></legend><div class="fields">
+      ${[["p5","5 ml precio"],["c5","5 ml comisión"],["p10","10 ml precio"],["c10","10 ml comisión"]].map(([k,t])=>`<label for="cc_${g.k}_${k}">${t} ($)<input id="cc_${g.k}_${k}" type="number" inputmode="decimal" min="0" step="any" value="${cfg[g.k][k]}"></label>`).join("")}</div></fieldset>`).join("")}
+    <p class="meta">Para un perfume que no está en la tabla: su precio normal de decant redondeado a terminación 9 (mínimo $99 / $169) y comisión del 30% redondeada a $5. Sale como "Precio de consignación sugerido, revísalo".</p>
+    <div class="row" style="justify-content:flex-end"><button type="button" class="quiet" data-cerrar>Cancelar</button><button type="submit">Guardar</button></div>
+  </form>`);
+  $("#fConsig").addEventListener("submit", ev=>{ ev.preventDefault(); const o={};
+    CONSIG_GRUPOS.forEach(g=>{ o[g.k]={}; ["p5","c5","p10","c10"].forEach(k=>o[g.k][k]=+$(`#cc_${g.k}_${k}`).value||0); });
+    finz().consigCfg=o; saveFinanzas(); cerrar(); renderAll(); toast("Precios de consignación guardados"); });
+}
+// Selector de decants (dejar o resurtir): cantidades por frasco abierto y tamaño
+function selectorConsig(act, q, prefijo){
+  return `<div class="list">${act.map(({a,resta})=>{ const s5=precioConsig(a,5), s10=precioConsig(a,10);
+    return `<div class="item" style="display:grid;gap:6px"><div class="row between" style="gap:6px;flex-wrap:wrap"><strong>${esc(a.n)}</strong><span class="meta" id="${prefijo}r_${a.id}">quedan ${Math.round(resta)} ml</span></div>
+    <div class="row" style="gap:14px;flex-wrap:wrap">${[[5,s5],[10,s10]].map(([ml,s])=>`<span class="row" style="gap:6px;align-items:center"><span class="meta">${ml} ml · ${money(s.precio)} <span title="Comisión del negocio">(comisión ${money(s.comision)})</span></span><span class="qty"><button type="button" class="small ghost" data-cq="${a.id}|${ml}|-1" aria-label="Quitar ${ml} ml de ${esc(a.n)}">−</button><input readonly id="${prefijo}${a.id}_${ml}" value="${q[a.id+"|"+ml]||0}" aria-label="${ml} ml de ${esc(a.n)}"><button type="button" class="small ghost" data-cq="${a.id}|${ml}|1" aria-label="Agregar ${ml} ml de ${esc(a.n)}">+</button></span></span>`).join("")}</div>
+    ${s5.sugerido? `<div class="meta" style="color:var(--warn)">Precio de consignación sugerido, revísalo.</div>` : ""}</div>`; }).join("")}</div>`;
+}
+function cabeConsig(act, q, id, ml){ const x=act.find(y=>y.a.id===id); if(!x) return false; const m=(+decCfg().merma||0); const usado=[5,10].reduce((s,mm)=>s+(q[id+"|"+mm]||0)*(mm+m),0); return usado+(+ml)+m <= x.resta+0.01; }
+function nuevasConsignas(act, q, negId){
+  const out=[], c=decCfg();
+  act.forEach(({a})=>[5,10].forEach(ml=>{ const n=q[a.id+"|"+ml]||0; const s=precioConsig(a,ml);
+    for(let i=0;i<n;i++) out.push({id:uid(), negocioId:negId, abiertoId:a.id, perfume:a.perfume, n:a.n, m:a.m||"", ml, precio:s.precio, comision:s.comision, sugerido:s.sugerido||undefined, costo:Math.round(costoDec(a,ml)*100)/100, estado:"enNegocio", fecha:hoyISO(), por:yo()}); }));
+  return out;
+}
+function formDejar(negId){
+  const n=finz().negocios.find(x=>x.id===negId); if(!n) return;
+  const act=abiertosActivos().filter(x=>x.resta>0); if(!act.length){ toast("Primero abre un frasco para decants"); return; }
+  const q={};
+  abrir(`<h3 id="ovTitle">Dejar decants en ${esc(n.nombre)}</h3>
+  <form id="fDejar" style="display:grid;gap:10px">
+    <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center"><span class="meta">Plantilla rápida (1 de 5 ml y 1 de 10 ml de cada aroma):</span>${Object.keys(PLANTILLAS_NEG).map(t=>`<button type="button" class="small ${t===n.tipo?"":"ghost"}" data-plant="${t}">${t}</button>`).join("")}</div>
+    <p class="meta" id="djAviso"></p>
+    <div id="djSel">${selectorConsig(act, q, "dj_")}</div>
+    <div class="res" id="djRes"></div>
+    <p class="meta">Los ml salen del frasco abierto, pero no cuenta como venta hasta que en el corte lo marques vendido.</p>
+    <div class="row" style="justify-content:flex-end"><button type="button" class="quiet" data-cerrar>Cancelar</button><button type="submit">Dejar decants</button></div>
+  </form>`);
+  const res=()=>{ const l=nuevasConsignas(act,q,negId); $("#djRes").innerHTML=`<div><small>Decants</small><b>${l.length}</b></div><div><small>Valor a precio de venta</small><b>${money(l.reduce((s,x)=>s+x.precio,0))}</b></div><div><small>Comisión si vende todo</small><b>${money(l.reduce((s,x)=>s+x.comision,0))}</b></div>`;
+    act.forEach(({a,resta})=>{ const m=(+decCfg().merma||0), u=[5,10].reduce((s,mm)=>s+(q[a.id+"|"+mm]||0)*(mm+m),0), el=$(`#dj_r_${a.id}`); if(el) el.textContent=`quedan ${Math.round(resta)} ml${u? ` · después ${Math.round(resta-u)} ml`:""}`; [5,10].forEach(ml=>{ const i=$(`#dj_${a.id}_${ml}`); if(i) i.value=q[a.id+"|"+ml]||0; }); }); };
+  $("#fDejar").addEventListener("click", e=>{ let b;
+    if((b=e.target.closest("[data-cq]"))){ const [id,ml,d]=b.dataset.cq.split("|"), k=id+"|"+ml, x=act.find(y=>y.a.id===id);
+      if(+d>0 && !cabeConsig(act,q,id,ml)){ toast(`Ya no alcanza el ${x.a.n}`); return; }
+      q[k]=Math.max(0,(q[k]||0)+(+d)); res(); }
+    else if((b=e.target.closest("[data-plant]"))){ Object.keys(q).forEach(k=>delete q[k]); const faltan=[];
+      PLANTILLAS_NEG[b.dataset.plant].forEach(ar=>{ const x=act.find(y=>aromaConsig(y.a)===ar); if(!x){ faltan.push(AROMAS_CONSIG[ar].n); return; }
+        [5,10].forEach(ml=>{ if(cabeConsig(act,q,x.a.id,ml)) q[x.a.id+"|"+ml]=1; else faltan.push(`${AROMAS_CONSIG[ar].n} ${ml} ml (no alcanza)`); }); });
+      $("#djAviso").innerHTML = faltan.length? `<span style="color:var(--warn)">No se agregó: ${esc(faltan.join(", "))}. Solo se usan los frascos abiertos que tienes.</span>` : "";
+      res(); }
+  });
+  res();
+  $("#fDejar").addEventListener("submit", ev=>{ ev.preventDefault();
+    const l=nuevasConsignas(act,q,negId); if(!l.length){ toast("Agrega al menos un decant"); return; }
+    const f=finz(); l.forEach(x=>f.consignas.push(x));
+    const x=f.negocios.find(y=>y.id===negId); if(x && !x.proxCorte) x.proxCorte=addDays(hoyISO(), +x.diasCorte||15);
+    saveFinanzas(); cerrar(); renderAll(); toast(`${l.length} decant${l.length===1?"":"s"} en ${n.nombre}`); });
+}
+function formCorte(negId){
+  const f=finz(), n=f.negocios.find(x=>x.id===negId); if(!n) return;
+  const items=f.consignas.filter(x=>x.negocioId===negId && x.estado==="enNegocio").sort((a,b)=>(a.n+a.ml).localeCompare(b.n+b.ml));
+  const pendAnt=pendienteNeg(negId), est={}, resurt={}; let faltanRes=[]; items.forEach(x=>est[x.id]="enNegocio");
+  let entregoTocado=false;
+  abrir(`<h3 id="ovTitle">Corte de ${esc(n.nombre)}</h3>
+  <form id="fCorte" style="display:grid;gap:10px">
+    ${items.length? `<p class="meta">Marca qué pasó con cada decant.</p><div class="list">${items.map(x=>`<div class="item" style="display:grid;gap:6px"><div class="row between" style="gap:6px;flex-wrap:wrap"><strong>${lineaDec(x)}</strong><span class="meta">${money(x.precio)} · comisión ${money(x.comision)} · desde el ${fecha(x.fecha)}</span></div>
+      <div class="seg" role="group" aria-label="Qué pasó con ${esc(x.n)} ${x.ml} ml" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));border-radius:14px">${Object.entries({vendido:"Vendido", enNegocio:"Sigue ahí", perdido:"Perdido/roto", devuelto:"Me lo llevo"}).map(([k,t])=>`<button type="button" data-cest="${x.id}|${k}" aria-pressed="${k==="enNegocio"}">${t}</button>`).join("")}</div></div>`).join("")}</div>` : `<p class="meta">No tiene decants ahora; solo registra lo que te entregó del corte anterior.</p>`}
+    <div class="fields">
+      <label for="ctBono">Bono por frascos completos (frascos)<input id="ctBono" type="number" inputmode="numeric" min="0" step="1" value="0"></label>
+      <label for="ctEnt">Me entregó ($)<input id="ctEnt" type="number" inputmode="decimal" min="0" step="any" value="0"></label>
+    </div>
+    <div class="res" id="ctRes"></div>
+    <div class="card" style="display:grid;gap:8px;padding:12px" id="ctResurtCard" hidden><div class="row between" style="flex-wrap:wrap;gap:6px"><strong>Resurtir</strong><span class="meta">se le deja al guardar</span></div><div id="ctResurt"></div></div>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="ghost" id="ctBtnResurt">Resurtir lo vendido</button></div>
+    <label for="ctNota">Nota<textarea id="ctNota" rows="2"></textarea></label>
+    <div class="row" style="justify-content:flex-end"><button type="button" class="quiet" data-cerrar>Cancelar</button><button type="submit">Guardar corte</button></div>
+  </form>`);
+  const cuentas=()=>{ const vend=items.filter(x=>est[x.id]==="vendido"||est[x.id]==="perdido");
+    const tv=vend.reduce((s,x)=>s+(+x.precio||0),0), tc=vend.reduce((s,x)=>s+(+x.comision||0),0), bono=Math.max(0,Math.floor(+$("#ctBono").value||0))*BONO_FRASCO;
+    return {vend, tv, tc, bono, debe:Math.max(0, tv-tc-bono+pendAnt)}; };
+  const res=()=>{ const k=cuentas(); if(!entregoTocado) $("#ctEnt").value=Math.round(k.debe);
+    const ent=+$("#ctEnt").value||0;
+    $("#ctRes").innerHTML=`<div><small>Total vendido</small><b>${money(k.tv)}</b></div><div><small>Comisión del negocio</small><b>−${money(k.tc)}</b></div>${k.bono? `<div><small>Bono por frascos</small><b>−${money(k.bono)}</b></div>`:""}${pendAnt? `<div><small>Pendiente del corte anterior</small><b>+${money(pendAnt)}</b></div>`:""}<div style="border-color:var(--gold-2,#A88454)"><small>Te tiene que entregar</small><b>${money(k.debe)}</b></div>${ent<k.debe-0.5? `<div><small>Queda pendiente</small><b style="color:var(--bad)">${money(k.debe-ent)}</b></div>`:""}`; };
+  const verResurt=()=>{ const l=Object.entries(resurt).filter(([,v])=>v.q>0); $("#ctResurtCard").hidden=!l.length && !faltanRes.length;
+    $("#ctResurt").innerHTML=l.map(([k,v])=>`<div class="row between" style="gap:6px;flex-wrap:wrap"><span>${v.q} × ${esc(v.a.n)} ${v.ml} ml</span><button type="button" class="small quiet" data-ctquita="${k}">Quitar</button></div>`).join("")+(faltanRes.length? `<p class="meta" style="color:var(--warn)">No alcanza para: ${esc(faltanRes.join(", "))}</p>`:""); };
+  $("#fCorte").addEventListener("click", e=>{ let b;
+    if((b=e.target.closest("[data-cest]"))){ const [id,k]=b.dataset.cest.split("|"); est[id]=k; b.parentNode.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed", x===b?"true":"false")); res(); }
+    else if(e.target.closest("#ctBtnResurt")){
+      const vend=items.filter(x=>est[x.id]==="vendido"||est[x.id]==="perdido"); if(!vend.length){ toast("Primero marca lo que se vendió"); return; }
+      Object.keys(resurt).forEach(k=>delete resurt[k]); const faltan=[], F=todasFin(), m=(+decCfg().merma||0);
+      // ml libres por frasco: lo que queda + lo que regresa con "Me lo llevo" en este corte
+      const libre={}; F.abiertos.filter(a=>!a.terminado).forEach(a=>libre[a.id]=restaAbierto(a,F)); items.filter(x=>est[x.id]==="devuelto").forEach(x=>{ if(libre[x.abiertoId]!=null) libre[x.abiertoId]+=(+x.ml||0)+m; });
+      vend.forEach(x=>{ let a=F.abiertos.find(y=>y.id===x.abiertoId && !y.terminado); if(!a || libre[a.id] < x.ml+m) a=F.abiertos.find(y=>!y.terminado && y.perfume===x.perfume && libre[y.id]>=x.ml+m);
+        if(!a){ faltan.push(`${x.n} ${x.ml} ml`); return; } libre[a.id]-=x.ml+m; const k=a.id+"|"+x.ml; resurt[k]=resurt[k]||{a, ml:x.ml, q:0}; resurt[k].q++; });
+      faltanRes=faltan; verResurt(); }
+    else if((b=e.target.closest("[data-ctquita]"))){ delete resurt[b.dataset.ctquita]; verResurt(); }
+  });
+  $("#ctBono").addEventListener("input", res);
+  $("#ctEnt").addEventListener("input", ()=>{ entregoTocado=true; res(); });
+  res();
+  $("#fCorte").addEventListener("submit", ev=>{ ev.preventDefault();
+    const k=cuentas(), ent=Math.max(0,+$("#ctEnt").value||0), hoy=hoyISO(), d=new Date(), corteId=uid();
+    const cambia=items.filter(x=>est[x.id]!=="enNegocio");
+    if(!cambia.length && !ent && !Object.keys(resurt).length && !pendAnt){ toast("Marca al menos un decant o lo que te entregó"); return; }
+    cambia.forEach(x=>{ x.estado=est[x.id]; x.fechaEstado=hoy; x.corte=corteId; });
+    let ventaId=null;
+    if(k.vend.length){ const vi=k.vend.map(x=>({abierto:x.abiertoId, perfume:x.perfume, n:x.n, ml:x.ml, q:1, precio:+x.precio||0, costo:+x.costo||0, comision:+x.comision||0, consigna:x.id, perdido:x.estado==="perdido"||undefined}));
+      ventaId=uid(); f.ventasDec.push({id:ventaId, fecha:hoy, hora:d.toTimeString().slice(0,5), items:vi, total:k.tv, pagado:k.tv-k.tc, lugar:n.nombre, negocio:negId, corte:corteId, vend:yo(), por:yo()}); }
+    const act=abiertosActivos().map(x=>x), q={}; Object.values(resurt).forEach(v=>{ if(v.q>0) q[v.a.id+"|"+v.ml]=(q[v.a.id+"|"+v.ml]||0)+v.q; });
+    const nuevas=nuevasConsignas(act.filter(x=>[5,10].some(ml=>q[x.a.id+"|"+ml])), q, negId); nuevas.forEach(x=>{ x.corteOrigen=corteId; f.consignas.push(x); });
+    const corte={id:corteId, negocioId:negId, fecha:hoy, hora:d.toTimeString().slice(0,5), vendidos:k.vend.filter(x=>x.estado==="vendido").map(x=>x.id), perdidos:k.vend.filter(x=>x.estado==="perdido").map(x=>x.id), devueltos:cambia.filter(x=>x.estado==="devuelto").map(x=>x.id),
+      totalVendido:k.tv, totalComision:k.tc, bono:k.bono, frascosBono:k.bono/BONO_FRASCO, pendienteAnterior:pendAnt, debe:k.debe, entregado:ent, pendiente:Math.max(0, Math.round((k.debe-ent)*100)/100), resurtidos:nuevas.map(x=>x.id), venta:ventaId, nota:$("#ctNota").value.trim(), por:yo()};
+    f.cortes.push(corte); n.proxCorte=addDays(hoy, +n.diasCorte||15);
+    saveFinanzas(); renderAll(); resumenCorte(corte); });
+}
+function textoCorte(c){
+  const F=todasFin(), n=negocioPor(c.negocioId)||{}, cs=F.consignas, by=ids=>(ids||[]).map(id=>cs.find(x=>x.id===id)).filter(Boolean);
+  const vend=by(c.vendidos), perd=by(c.perdidos), dev=by(c.devueltos), res=by(c.resurtidos), sigue=cs.filter(x=>x.negocioId===c.negocioId && x.estado==="enNegocio" && !(c.resurtidos||[]).includes(x.id));
+  const L=[`*Corte de decants · ${n.nombre||""}*`, `Fecha: ${fecha(c.fecha)}`, ""];
+  L.push(vend.length? `Vendidos: ${txtGrupo(vend)}` : "Vendidos: ninguno");
+  if(perd.length) L.push(`Perdidos o rotos (se cobran como vendidos): ${txtGrupo(perd)}`);
+  L.push(`Total vendido: ${money(c.totalVendido)}`, `Tu comisión: ${money(c.totalComision)}`);
+  if(c.bono) L.push(`Bono por ${c.frascosBono} frasco${c.frascosBono===1?"":"s"} completo${c.frascosBono===1?"":"s"}: ${money(c.bono)}`);
+  if(c.pendienteAnterior) L.push(`Pendiente del corte anterior: ${money(c.pendienteAnterior)}`);
+  L.push(`Me entregaste: ${money(c.entregado)}`);
+  if(c.pendiente>0.5) L.push(`Queda pendiente para el siguiente corte: ${money(c.pendiente)}`);
+  if(dev.length) L.push("", `Me llevé: ${txtGrupo(dev)}`);
+  if(res.length) L.push("", `Te dejé: ${txtGrupo(res)}`);
+  if(sigue.length) L.push(`Siguen contigo: ${txtGrupo(sigue)}`);
+  if(n.proxCorte) L.push("", `Próximo corte: ${fecha(n.proxCorte)}`);
+  L.push("", "¡Gracias! Essence & Co");
+  return L.join("\n");
+}
+function resumenCorte(c){
+  const n=negocioPor(c.negocioId)||{}, t=textoCorte(c), wa=waLink(n.tel, t);
+  abrir(`<h3 id="ovTitle">Corte guardado</h3>
+  <div style="display:grid;gap:10px"><p class="meta">Resumen para mandarle a ${esc(n.nombre||"el negocio")}:</p>
+    <pre style="white-space:pre-wrap;font:inherit;margin:0" class="card">${esc(t)}</pre>
+    <div class="row" style="justify-content:flex-end;gap:8px;flex-wrap:wrap"><button type="button" class="ghost" data-copiarcorte="${c.id}">Copiar</button>${wa? `<a class="btn" href="${wa}" target="_blank" rel="noopener">Mandar por WhatsApp</a>` : ""}<button type="button" class="quiet" data-cerrar>Cerrar</button></div></div>`);
+}
+function historialNeg(negId){
+  const F=todasFin(), n=F.negocios.find(x=>x.id===negId); if(!n) return;
+  const cs=cortesDe(negId,F).slice().reverse(), en=consigDe(negId,F).filter(x=>x.estado==="enNegocio");
+  abrir(`<h3 id="ovTitle">Historial de ${esc(n.nombre)}</h3>
+  <div style="display:grid;gap:10px">
+    <p class="meta">Tiene ahora: ${en.length? esc(txtGrupo(en)) : "nada"}. Le llevas desde el ${fecha(n.fecha||hoyISO())}.</p>
+    ${cs.length? `<div class="list">${cs.map((c,i)=>`<div class="item" style="display:grid;gap:6px"><div class="row between" style="flex-wrap:wrap;gap:6px"><strong>Corte del ${fecha(c.fecha)}</strong><span class="pill ${c.pendiente>0.5?"bad":"good"}">${c.pendiente>0.5? "Quedó debiendo "+money(c.pendiente) : "Entregó todo"}</span></div>
+      <div class="meta">Vendido ${money(c.totalVendido)} · comisión ${money(c.totalComision)}${c.bono? " · bono "+money(c.bono):""} · tenía que entregar ${money(c.debe)} · entregó ${money(c.entregado)}</div>
+      <div class="meta">${(c.vendidos||[]).length} vendidos${(c.perdidos||[]).length? ` · ${c.perdidos.length} perdidos`:""}${(c.devueltos||[]).length? ` · ${c.devueltos.length} recogidos`:""}${(c.resurtidos||[]).length? ` · ${c.resurtidos.length} resurtidos`:""}${c.nota? " · "+esc(c.nota):""}</div>
+      <div class="row" style="gap:6px;flex-wrap:wrap"><button class="small ghost" data-vercorte="${c.id}">Ver resumen</button>${i===0 && c._mio? `<button class="small quiet" data-deshcorte="${c.id}">Deshacer corte</button>`:""}</div></div>`).join("")}</div>` : `<p class="empty">Todavía no hay cortes.</p>`}
+    <div class="row" style="justify-content:flex-end"><button type="button" class="quiet" data-cerrar>Cerrar</button></div></div>`);
+}
+function deshacerCorte(id){
+  const f=finz(), c=f.cortes.find(x=>x.id===id); if(!c) return;
+  const resUsados=(c.resurtidos||[]).map(r=>f.consignas.find(x=>x.id===r)).filter(x=>x && x.estado!=="enNegocio");
+  if(resUsados.length){ toast("No se puede: lo que resurtiste ya tiene otro corte"); return; }
+  f.consignas.forEach(x=>{ if(x.corte===id){ x.estado="enNegocio"; delete x.corte; delete x.fechaEstado; } });
+  f.consignas=f.consignas.filter(x=>!(c.resurtidos||[]).includes(x.id));
+  const v=f.ventasDec.find(x=>x.id===c.venta); if(v){ v.borrado=hoyISO(); v.borradoPor=yo(); v.borradoCon=id; }
+  c.borrado=hoyISO(); c.borradoPor=yo();
+  const n=f.negocios.find(x=>x.id===c.negocioId); if(n) n.proxCorte=c.fecha;
+  saveFinanzas(); cerrar(); renderAll(); toast("Corte deshecho: los decants vuelven a estar en el negocio");
+}
+document.addEventListener("click", e=>{
+  let b;
+  if((b=e.target.closest("[data-dtab]"))){ dTab=b.dataset.dtab; renderNegocios(); }
+  else if(e.target.closest("#btnNegNuevo")) formNegocio();
+  else if(e.target.closest("#btnConsigCfg")) formConsigCfg();
+  else if((b=e.target.closest("[data-negedit]"))){ const n=finz().negocios.find(x=>x.id===b.dataset.negedit); if(n) formNegocio(n); }
+  else if((b=e.target.closest("[data-negdejar]"))) formDejar(b.dataset.negdejar);
+  else if((b=e.target.closest("[data-negcorte]"))) formCorte(b.dataset.negcorte);
+  else if((b=e.target.closest("[data-neghist]"))) historialNeg(b.dataset.neghist);
+  else if((b=e.target.closest("[data-vercorte]"))){ const c=todasFin().cortes.find(x=>x.id===b.dataset.vercorte); if(c) resumenCorte(c); }
+  else if((b=e.target.closest("[data-copiarcorte]"))){ const c=todasFin().cortes.find(x=>x.id===b.dataset.copiarcorte); if(c) copiar(textoCorte(c)); }
+  else if((b=e.target.closest("[data-deshcorte]"))){ if(!b.dataset.ok){ b.dataset.ok="1"; b.textContent="¿Seguro? Toca otra vez"; return; } deshacerCorte(b.dataset.deshcorte); }
+});
 /* ---- Fotos / archivos de la nota de Ian ---- */
 function leerDataURL(file){ return new Promise((res,rej)=>{ const fr=new FileReader(); fr.onload=()=>res(fr.result); fr.onerror=rej; fr.readAsDataURL(file); }); }
 async function comprimirImagen(file, maxLargo){
@@ -2112,7 +2403,7 @@ document.addEventListener("click", e=>{
   if((b=e.target.closest("[data-vs]"))){ vSocio = b.dataset.vs; renderVentas(); }
   else if((b=e.target.closest("[data-yo]"))){ S.cfg = S.cfg||{}; S.cfg.persona = b.dataset.yo; vSocio = b.dataset.yo; save(); renderAll(); toast("Ahora registras como "+b.dataset.yo); }
 });
-function renderAll(){ normalizar(); existencias(); [renderHoy, renderSocios, renderCompras, renderEstado, renderAroma].forEach(seguro); if(aromaModo==="may") seguro(renderMayoreo); [renderClientes, renderVentas, renderGastos, renderDecants, renderMensajes, renderCalc, renderCatalogo].forEach(seguro); }
+function renderAll(){ normalizar(); existencias(); [renderHoy, renderSocios, renderCompras, renderEstado, renderAroma].forEach(seguro); if(aromaModo==="may") seguro(renderMayoreo); [renderClientes, renderVentas, renderGastos, renderDecants, renderNegocios, renderMensajes, renderCalc, renderCatalogo].forEach(seguro); }
 seguro(fillSelects); seguro(route); cargarSitio(); cargarIan(); initStore().catch(e=>console.error(e));
 
 /* parallax: el titular se mueve más lento que el fondo; las nubes siguen ligeramente el mouse */
