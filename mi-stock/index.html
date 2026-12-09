@@ -71,6 +71,7 @@ main{padding:20px 0 60px}
 section.view{display:none}
 #v-decants [hidden],#ov [hidden]{display:none!important}
 #dTabMost,#dNeg{grid-template-columns:minmax(0,1fr)}
+#vMeta .tile b{font-size:2rem}
 section.view.on{display:grid;gap:16px}
 .lead{color:var(--muted);max-width:65ch}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:12px}
@@ -378,6 +379,7 @@ section.view.on>*:nth-child(2){animation-delay:.08s} section.view.on>*:nth-child
 <section class="view" id="v-hoy">
   <div class="row between"><h2>Hoy</h2><span class="meta" id="hoyFecha"></span></div>
   <div class="tiles" id="hoyTiles"></div>
+  <p class="meta" id="hoyMeta" style="margin:0"></p>
   <div class="card">
     <div class="row between"><h3>Mensajes pendientes</h3><span class="meta">Seguimientos de 7 y 21 días, y recordatorio a los 3 meses</span></div>
     <div class="list" id="hoyTareas"></div>
@@ -567,6 +569,7 @@ section.view.on>*:nth-child(2){animation-delay:.08s} section.view.on>*:nth-child
       <div class="seg" role="group" aria-label="Quién eres"><button data-yo="Braulio" aria-pressed="false">Braulio</button><button data-yo="Santiago" aria-pressed="false">Santiago</button></div></div>
     <p class="meta" id="vSync"></p>
   </div>
+  <div class="card" style="display:grid;gap:12px" id="vMeta"></div>
   <div class="seg" role="group" aria-label="Socio" style="justify-self:start">
     <button data-vs="Braulio" aria-pressed="true">Braulio</button><button data-vs="Santiago" aria-pressed="false">Santiago</button><button data-vs="todos" aria-pressed="false">Los dos</button>
   </div>
@@ -663,7 +666,7 @@ section.view.on>*:nth-child(2){animation-delay:.08s} section.view.on>*:nth-child
 <div class="overlay" id="ov" role="dialog" aria-modal="true" aria-labelledby="ovTitle"><div class="sheet" id="ovBody"></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="config.js?b=1796900000"></script>
+<script src="config.js?b=1797000000"></script>
 <script type="module">
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 const C = window.ESSENCE_CONFIG || {};
@@ -768,7 +771,7 @@ async function arrancar(session){
   window.__SB__ = sb; window.__UID__ = uid;
   $l("login").remove();
   const b=$l("btnSalir"); b.style.display=""; b.onclick=async()=>{ await sb.auth.signOut(); location.reload(); };
-  const sc=document.createElement("script"); sc.src="app.js?b=1796900000"; document.body.appendChild(sc);
+  const sc=document.createElement("script"); sc.src="app.js?b=1797000000"; document.body.appendChild(sc);
   setTimeout(publicarStock, 8000);
 }
 $l("loginForm").addEventListener("submit", async ev=>{

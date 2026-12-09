@@ -2514,6 +2514,98 @@ function seguro(fn){ try{ fn(); }catch(e){ console.error(e); } }
 function todosPedidos(){ const out=[]; const add=(cl,dueno,mio)=>(cl||[]).forEach(c=>(c&&c.pedidos||[]).forEach(pd=>{ if(pd) out.push({c, p:pd, vend: pd.vend || c.vend || dueno, mio}); })); add((S.clientes||[]).concat((S.borrados||[]).filter(c=>!c.sinEntregar)), yo(), true); Object.values(OTROS).forEach(d=>{ if(d) add((d.clientes||[]).concat((d.borrados||[]).filter(c=>c&&!c.sinEntregar)), d.persona||"Santiago", false); }); return out; }
 // Las líneas sobre pedido (it.sp) no descuentan del stock ni se publican en stock_publico
 function existencias(){ const v={}; Object.values(OTROS).forEach(d=>((d&&d.clientes)||[]).concat(((d&&d.borrados)||[]).filter(c=>c&&!c.sinEntregar)).forEach(c=>(c&&c.pedidos||[]).forEach(pd=>(pd&&pd.items||[]).forEach(it=>{ if(it&&it.id&&!it.sp) v[it.id]=(v[it.id]||0)+(+it.q||0); })))); (S.clientes||[]).concat((S.borrados||[]).filter(c=>!c.sinEntregar)).forEach(c=>(c.pedidos||[]).forEach(pd=>(pd.items||[]).forEach(it=>{ if(it.id&&!it.sp) v[it.id]=(v[it.id]||0)+(+it.q||0); }))); const rq = restockPorPerfume(), ab = abiertosPorPerfume(); perfumes().forEach(p=>{ if(p.compra!=null || rq[p.id]) p.stock=(+p.compra||0)+(rq[p.id]||0)-(v[p.id]||0)-(ab[p.id]||0); }); }
+/* ===================== META DE VENTAS POR SOCIO ===================== */
+const META_DEF = {Braulio:{anual:96000, inicio:"2026-12-01", frascosMes:7, decantsMes:17}};
+const PROM_DEF = {frasco:850, decant:120};
+// Se guarda con los datos del equipo (finanzas.metas). Se leen las de los dos; las tuyas ganan.
+function metas(){ const out=JSON.parse(JSON.stringify(META_DEF)); Object.values(OTROS).forEach(d=>Object.assign(out, (d&&d.finanzas&&d.finanzas.metas)||{})); Object.assign(out, finz().metas||{}); return out; }
+function metaDe(socio){ const m=metas()[socio]; return m && +m.anual? {anual:+m.anual, inicio:m.inicio||hoyISO(), frascosMes:+m.frascosMes||0, decantsMes:+m.decantsMes||0} : null; }
+function lunesDe(iso){ const d=new Date(iso+"T12:00:00"); return addDays(iso, -((d.getDay()+6)%7)); }
+function diasMes(iso){ const d=new Date(iso+"T12:00:00"); return new Date(d.getFullYear(), d.getMonth()+1, 0).getDate(); }
+function addMeses(iso, n){ const d=new Date(iso+"T12:00:00"); d.setMonth(d.getMonth()+n); return d.toISOString().slice(0,10); }
+// Ventas del socio por fecha del pedido o de la venta: pedidos de frascos (total) y decants (mostrador y cortes de negocios, precio completo)
+function ventasSocio(socio){
+  const out=[], CP=comisionPorPedido();
+  todosPedidos().forEach(({p,vend})=>{ if(!p || vend!==socio) return; const pz=(p.items||[]).reduce((a,i)=>a+(+i.q||0),0) || (+p.piezas||0);
+    out.push({tipo:"frasco", fecha:p.fecha||"", monto:+p.total||0, gan:(+p.ganancia||0)-((CP[p.id]||{}).tot||0), pz}); });
+  todasFin().ventasDec.forEach(v=>{ if((v.vend||v._quien)!==socio) return; const it=v.items||[];
+    out.push({tipo:"decant", fecha:v.fecha||"", monto:+v.total||0, gan:it.reduce((s,i)=>s+(+i.q||0)*((+i.precio||0)-(+i.costo||0)-(+i.comision||0)),0), pz:it.reduce((s,i)=>s+(+i.q||0),0)}); });
+  return out.filter(x=>x.fecha);
+}
+function estadoMeta(vendido, esperado){ const r = esperado>0? vendido/esperado : 1; return r>=1? {cls:"good", t:"Vas arriba"} : r>=0.8? {cls:"warn", t:"Vas cerca"} : {cls:"bad", t:"Vas abajo"}; }
+function calcMeta(socio){
+  const m=metaDe(socio); if(!m) return null;
+  const hoy=hoyISO(), vs=ventasSocio(socio), suma=(a,b)=>vs.filter(x=>x.fecha>=a && x.fecha<=b), tot=l=>l.reduce((s,x)=>s+x.monto,0);
+  const semMeta=m.anual/52, mesMeta=m.anual/12, fin=addMeses(m.inicio,12);
+  const lun=lunesDe(hoy), sem=suma(lun, hoy), dSem=diffDays(hoy, lun)+1;
+  const ini=hoy.slice(0,8)+"01", mes=suma(ini, hoy), dMes=+hoy.slice(8,10), nMes=diasMes(hoy);
+  const anio=suma(m.inicio, hoy), dAnio=Math.max(0, Math.min(diffDays(hoy, m.inicio)+1, diffDays(fin, m.inicio))), totAnio=diffDays(fin, m.inicio);
+  const ult4=suma(addDays(hoy,-27), hoy);
+  const r={m, semMeta, mesMeta, hoy, lun,
+    sem:{v:tot(sem), gan:sem.reduce((s,x)=>s+x.gan,0), esp:semMeta*dSem/7},
+    mes:{v:tot(mes), gan:mes.reduce((s,x)=>s+x.gan,0), esp:mesMeta*dMes/nMes, frascos:mes.filter(x=>x.tipo==="frasco").reduce((s,x)=>s+x.pz,0), decants:mes.filter(x=>x.tipo==="decant").reduce((s,x)=>s+x.pz,0)},
+    anio:{v:tot(anio), gan:anio.reduce((s,x)=>s+x.gan,0), esp:m.anual*dAnio/Math.max(1,totAnio), empezo: hoy>=m.inicio},
+    ritmo:tot(ult4)*13};
+  ["sem","mes","anio"].forEach(k=>r[k].est=estadoMeta(r[k].v, r[k].esp));
+  r.ritmoEst=estadoMeta(r.ritmo, m.anual);
+  // precio promedio real: frascos de los últimos 60 días; decants si hay al menos 3 ventas
+  const f60=vs.filter(x=>x.tipo==="frasco" && x.fecha>=addDays(hoy,-59) && x.fecha<=hoy), pzF=f60.reduce((s,x)=>s+x.pz,0);
+  const dv=vs.filter(x=>x.tipo==="decant"), pzD=dv.reduce((s,x)=>s+x.pz,0);
+  r.promF = pzF? tot(f60)/pzF : PROM_DEF.frasco; r.promFreal=!!pzF;
+  r.promD = dv.length>=3 && pzD? tot(dv)/pzD : PROM_DEF.decant; r.promDreal=dv.length>=3 && !!pzD;
+  r.falta=Math.max(0, mesMeta-r.mes.v);
+  // últimas 12 semanas
+  r.semanas=[...Array(12)].map((_,i)=>{ const a=addDays(lun, -7*(11-i)), b=addDays(a,6); return {a, v:tot(suma(a,b))}; });
+  return r;
+}
+function barraMeta(v, meta, est){ const pct=meta>0? Math.max(0,Math.min(100, Math.round(v/meta*100))) : 0; return `<div class="prog" role="img" aria-label="${pct}% de la meta"><i style="width:${pct}%;background:var(--${est.cls})"></i></div>`; }
+function graficaSemanas(r){
+  const W=640, H=180, pad=28, max=Math.max(r.semMeta*1.25, ...r.semanas.map(s=>s.v)), bw=(W-pad*2)/12, y=v=>H-pad-(v/max)*(H-pad*2), yl=y(r.semMeta);
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Ventas de las últimas 12 semanas contra la meta semanal" style="display:block;max-width:100%">
+    ${r.semanas.map((s,i)=>{ const x=pad+i*bw+bw*.15, h=Math.max(0,H-pad-y(s.v)), ok=s.v>=r.semMeta; return `<rect x="${x.toFixed(1)}" y="${y(s.v).toFixed(1)}" width="${(bw*.7).toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${ok?"var(--good)":"var(--accent, var(--gold))"}" opacity="${i===11?1:.75}"><title>Semana del ${fecha(s.a)}: ${money(s.v)}</title></rect>${i%2===1||i===11? `<text x="${(x+bw*.35).toFixed(1)}" y="${H-8}" text-anchor="middle" font-size="11" fill="var(--muted)">${fecha(s.a)}</text>`:""}`; }).join("")}
+    <line x1="${pad}" x2="${W-pad}" y1="${yl.toFixed(1)}" y2="${yl.toFixed(1)}" stroke="var(--bad)" stroke-dasharray="5 4" stroke-width="1.5"/>
+    <text x="${W-pad}" y="${(yl-6).toFixed(1)}" text-anchor="end" font-size="11" fill="var(--bad)">Meta ${money(r.semMeta)}</text></svg>`;
+}
+function renderMeta(){
+  const socio="Braulio", r=calcMeta(socio), box=$("#vMeta"), hoyEl=$("#hoyMeta");
+  if(!r){ if(box) box.innerHTML=`<div class="row between" style="flex-wrap:wrap;gap:8px"><h3>Meta de ${socio}</h3><button class="small ghost" data-editmeta="${socio}">Editar meta</button></div><p class="meta">Sin meta todavía.</p>`; if(hoyEl) hoyEl.innerHTML=""; return; }
+  const pctSem=r.semMeta? Math.round(r.sem.v/r.semMeta*100) : 0;
+  if(hoyEl) hoyEl.innerHTML=`<a href="#ventas" style="color:inherit;text-decoration:none"><span class="pill ${r.sem.est.cls}">${r.sem.est.t}</span> Meta de ${socio}: esta semana <strong>${money(r.sem.v)}</strong> de ${money(r.semMeta)} (${pctSem}%) <span style="color:var(--accent,var(--gold));text-decoration:underline">Ver meta</span></a>`;
+  if(!box) return;
+  const tile=(titulo, v, meta, est, abajo)=>`<div class="tile" style="display:grid;gap:8px"><span>${titulo}</span><b>${money(v)}</b><span class="meta" style="text-transform:none;letter-spacing:0">de ${money(meta)}</span>${barraMeta(v, meta, est)}<span class="pill ${est.cls}" style="justify-self:start">${est.t}</span>${abajo? `<span class="meta" style="text-transform:none;letter-spacing:0">${abajo}</span>` : ""}</div>`;
+  const nF=Math.ceil(r.falta/r.promF), nD=Math.ceil(r.falta/r.promD);
+  box.innerHTML = `<div class="row between" style="flex-wrap:wrap;gap:8px"><h3>Meta de ${socio}</h3><button class="small ghost" data-editmeta="${socio}">Editar meta</button></div>
+    <p class="meta">Meta del ${fecha(r.m.inicio)} al ${fecha(addMeses(r.m.inicio,12))}: ${money(r.m.anual)} al año · ${money(r.mesMeta)} al mes · ${money(r.semMeta)} a la semana. Cuenta pedidos de frascos y decants (también los de negocios) por la fecha del pedido o de la venta.</p>
+    <div class="tiles">
+      ${tile("Esta semana (lun a dom)", r.sem.v, r.semMeta, r.sem.est, `Deberías llevar ${money(r.sem.esp)} a hoy · ganancia ${money(r.sem.gan)}`)}
+      ${tile("Este mes", r.mes.v, r.mesMeta, r.mes.est, `Frascos ${r.mes.frascos} / ${r.m.frascosMes} · decants ${r.mes.decants} / ${r.m.decantsMes} · ganancia ${money(r.mes.gan)}`)}
+      ${tile("En el año de la meta", r.anio.v, r.m.anual, r.anio.est, r.anio.empezo? `Deberías llevar ${money(r.anio.esp)} a hoy · ganancia ${money(r.anio.gan)}` : `Empieza el ${fecha(r.m.inicio)}`)}
+      <div class="tile" style="display:grid;gap:8px"><span>Ritmo</span><b>${money(r.ritmo)}</b><span class="meta" style="text-transform:none;letter-spacing:0">A este paso cerrarías el año en ${money(r.ritmo)} · meta ${money(r.m.anual)} (últimas 4 semanas × 13)</span>${barraMeta(r.ritmo, r.m.anual, r.ritmoEst)}<span class="pill ${r.ritmoEst.cls}" style="justify-self:start">${r.ritmoEst.t}</span></div>
+    </div>
+    <p>${r.falta>0? `Para llegar este mes te faltan <strong>${money(r.falta)}</strong>: unos <strong>${nF} frasco${nF===1?"":"s"}</strong> o <strong>${nD} decants</strong>.` : `<strong>Ya llegaste a la meta del mes.</strong>`} <span class="meta">Promedio ${r.promFreal? "real" : "estimado"} de ${money(r.promF)} por frasco${r.promFreal? " (últimos 60 días)" : ""} y ${r.promDreal? "real" : "estimado"} de ${money(r.promD)} por decant.</span></p>
+    <div><div class="meta" style="margin-bottom:4px">Ventas por semana (últimas 12)</div>${graficaSemanas(r)}</div>
+    <p class="meta">La ganancia es solo un dato (ya sin comisiones): la meta es de ventas.</p>`;
+}
+function formMeta(socio){
+  const m=metaDe(socio)||{anual:0, inicio:hoyISO(), frascosMes:0, decantsMes:0};
+  abrir(`<h3 id="ovTitle">Meta de ${esc(socio)}</h3>
+  <form id="fMeta" style="display:grid;gap:10px">
+    <div class="fields">
+      <label for="mtA">Meta de ventas al año ($)<input id="mtA" type="number" inputmode="decimal" min="0" step="any" required value="${m.anual}"></label>
+      <label for="mtI">Empieza el<input id="mtI" type="date" required value="${m.inicio}"></label>
+      <label for="mtF">Frascos al mes<input id="mtF" type="number" inputmode="numeric" min="0" step="1" value="${m.frascosMes}"></label>
+      <label for="mtD">Decants al mes<input id="mtD" type="number" inputmode="numeric" min="0" step="1" value="${m.decantsMes}"></label>
+    </div>
+    <p class="meta" id="mtRes"></p>
+    <div class="row" style="justify-content:flex-end"><button type="button" class="quiet" data-cerrar>Cancelar</button><button type="submit">Guardar</button></div>
+  </form>`);
+  const ver=()=>{ const a=+$("#mtA").value||0; $("#mtRes").textContent=`Al mes ${money(a/12)} · a la semana ${money(a/52)}. El año de la meta va del inicio a 12 meses después.`; };
+  $("#mtA").addEventListener("input", ver); ver();
+  $("#fMeta").addEventListener("submit", ev=>{ ev.preventDefault(); const f=finz(); f.metas=Object.assign({}, f.metas||{});
+    f.metas[socio]={anual:+$("#mtA").value||0, inicio:$("#mtI").value||hoyISO(), frascosMes:+$("#mtF").value||0, decantsMes:+$("#mtD").value||0};
+    saveFinanzas(); cerrar(); renderAll(); toast("Meta guardada"); });
+}
+document.addEventListener("click", e=>{ const b=e.target.closest("[data-editmeta]"); if(b) formMeta(b.dataset.editmeta); });
 let vSocio = null;
 function renderVentas(){
   if(!vSocio) vSocio = yo();
@@ -2537,7 +2629,7 @@ document.addEventListener("click", e=>{
   if((b=e.target.closest("[data-vs]"))){ vSocio = b.dataset.vs; renderVentas(); }
   else if((b=e.target.closest("[data-yo]"))){ S.cfg = S.cfg||{}; S.cfg.persona = b.dataset.yo; vSocio = b.dataset.yo; save(); renderAll(); toast("Ahora registras como "+b.dataset.yo); }
 });
-function renderAll(){ _cfCache = null; normalizar(); existencias(); [renderHoy, renderSocios, renderCompras, renderEstado, renderAroma].forEach(seguro); if(aromaModo==="may") seguro(renderMayoreo); [renderClientes, renderVentas, renderGastos, renderDecants, renderNegocios, renderMensajes, renderCalc, renderCatalogo].forEach(seguro); }
+function renderAll(){ _cfCache = null; normalizar(); existencias(); [renderHoy, renderSocios, renderCompras, renderEstado, renderAroma].forEach(seguro); if(aromaModo==="may") seguro(renderMayoreo); [renderClientes, renderVentas, renderMeta, renderGastos, renderDecants, renderNegocios, renderMensajes, renderCalc, renderCatalogo].forEach(seguro); }
 seguro(fillSelects); seguro(route); cargarSitio(); cargarIan(); initStore().catch(e=>console.error(e));
 
 /* parallax: el titular se mueve más lento que el fondo; las nubes siguen ligeramente el mouse */
