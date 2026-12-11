@@ -72,6 +72,11 @@ section.view{display:none}
 #v-decants [hidden],#ov [hidden]{display:none!important}
 #dTabMost,#dNeg{grid-template-columns:minmax(0,1fr)}
 #vMeta .tile b{font-size:2rem}
+#v-local>*{min-width:0}
+#localBar{display:flex;justify-content:flex-end;padding-top:10px}
+.local-sw{display:inline-flex;align-items:center;gap:8px;font-size:.85rem;text-transform:none;letter-spacing:0;cursor:pointer;border:1px solid var(--line);border-radius:999px;padding:6px 14px}
+.local-sw input{width:auto;margin:0;accent-color:var(--good)}
+.local-sw:has(input:checked){border-color:var(--good);color:var(--good)}
 section.view.on{display:grid;gap:16px}
 .lead{color:var(--muted);max-width:65ch}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:12px}
@@ -368,10 +373,12 @@ section.view.on>*:nth-child(2){animation-delay:.08s} section.view.on>*:nth-child
     <a href="#socios" data-v="socios">Socios</a>
     <a href="#compras" data-v="compras">Día de compra</a>
     <a href="#mensajes" data-v="mensajes">Mensajes</a>
+    <a href="#local" data-v="local">Local</a>
     <a href="#calculadora" data-v="calculadora">Calculadora</a>
     <a href="#catalogo" data-v="catalogo">Catálogo</a>
   </div>
 </nav>
+<div class="wrap" id="localBar"><label class="local-sw"><input type="checkbox" id="localHoy" role="switch"> <span>Estoy en el local hoy</span></label></div>
 
 <main class="wrap">
 
@@ -380,6 +387,7 @@ section.view.on>*:nth-child(2){animation-delay:.08s} section.view.on>*:nth-child
   <div class="row between"><h2>Hoy</h2><span class="meta" id="hoyFecha"></span></div>
   <div class="tiles" id="hoyTiles"></div>
   <p class="meta" id="hoyMeta" style="margin:0"></p>
+  <p class="meta" id="hoyLocal" style="margin:0"></p>
   <div class="card">
     <div class="row between"><h3>Mensajes pendientes</h3><span class="meta">Seguimientos de 7 y 21 días, y recordatorio a los 3 meses</span></div>
     <div class="list" id="hoyTareas"></div>
@@ -560,6 +568,27 @@ section.view.on>*:nth-child(2){animation-delay:.08s} section.view.on>*:nth-child
   </div>
 </section>
 
+<!-- LOCAL -->
+<section class="view" id="v-local">
+  <h2>Local</h2>
+  <p class="lead">Ventas y gastos del local de San Francisco del Rincón: qué se vende ahí, cuánto cuesta mantenerlo y si deja ganancia.</p>
+  <div class="row between" style="flex-wrap:wrap;gap:8px">
+    <div class="seg" role="group" aria-label="Periodo"><button data-lp="hoy" aria-pressed="false">Hoy</button><button data-lp="semana" aria-pressed="false">Semana</button><button data-lp="mes" aria-pressed="true">Mes</button><button data-lp="todo" aria-pressed="false">Desde que abrimos</button></div>
+    <span class="meta" id="lRango"></span>
+  </div>
+  <div class="row" style="gap:8px;flex-wrap:wrap"><button id="btnGLocal">Agregar gasto del local</button><button id="btnCfgLocal" class="ghost">Configuración del local</button></div>
+  <div id="lBorrador"></div>
+  <div class="tiles" id="lTiles"></div>
+  <div class="card" style="display:grid;gap:10px"><h3>Recuperación de la inversión</h3><div id="lRec" style="display:grid;gap:8px"></div></div>
+  <div class="grid2">
+    <div class="card" style="display:grid;gap:10px"><h3>Ventas por canal</h3><div id="lCanales"></div></div>
+    <div class="card" style="display:grid;gap:10px"><h3>Ventas del local por vendedor</h3><div id="lVend"></div></div>
+  </div>
+  <div class="card" style="display:grid;gap:10px"><h3>Ventas del local por día de la semana</h3><div id="lDias"></div></div>
+  <div class="card" style="display:grid;gap:10px"><h3>Gastos del local</h3><div class="list" id="lGastos"></div></div>
+  <div class="card" style="display:grid;gap:10px"><h3>Balance entre socios</h3><div id="lBalance" style="display:grid;gap:8px"></div></div>
+</section>
+
 <!-- VENTAS POR SOCIO -->
 <section class="view" id="v-ventas">
   <h2>Ventas por socio</h2>
@@ -666,7 +695,7 @@ section.view.on>*:nth-child(2){animation-delay:.08s} section.view.on>*:nth-child
 <div class="overlay" id="ov" role="dialog" aria-modal="true" aria-labelledby="ovTitle"><div class="sheet" id="ovBody"></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="config.js?b=1797000000"></script>
+<script src="config.js?b=1797100000"></script>
 <script type="module">
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 const C = window.ESSENCE_CONFIG || {};
@@ -771,7 +800,7 @@ async function arrancar(session){
   window.__SB__ = sb; window.__UID__ = uid;
   $l("login").remove();
   const b=$l("btnSalir"); b.style.display=""; b.onclick=async()=>{ await sb.auth.signOut(); location.reload(); };
-  const sc=document.createElement("script"); sc.src="app.js?b=1797000000"; document.body.appendChild(sc);
+  const sc=document.createElement("script"); sc.src="app.js?b=1797100000"; document.body.appendChild(sc);
   setTimeout(publicarStock, 8000);
 }
 $l("loginForm").addEventListener("submit", async ev=>{

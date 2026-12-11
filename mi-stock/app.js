@@ -808,12 +808,13 @@ function renderClientes(){
       const s = saldo(p), st = estadoPed(c,p), nid = "np_"+c.id+"_"+p.id, loc = entregaDe(c,p)==="local", pc = proxCobro(c,p);
       return `<div style="border-top:1px solid var(--line);padding-top:8px;display:grid;gap:6px">
         <div class="row between"><span class="meta"><strong style="color:var(--ink)">${fecha(p.fecha)}</strong> · ${esc(p.piezas)} pz · ${money(p.total)}${s>0?` · <strong style="color:var(--warn)">Resta ${money(s)}</strong>`:""}</span>
-        <span class="row"><span class="pill ${st.cls}">${st.t}</span>${activa?`<span class="pill good">Garantía hasta ${fecha(v)}</span>${c.ejemplo?"":`<button class="small quiet" data-garantia="${c.id}|${p.id}">Usar garantía</button>`}`: g.usada? `<span class="pill plain">Garantía usada</span>`:""}</span></div>
+        <span class="row">${pillCanal(canalPed(p))}${pillPago(p.pago)}<span class="pill ${st.cls}">${st.t}</span>${activa?`<span class="pill good">Garantía hasta ${fecha(v)}</span>${c.ejemplo?"":`<button class="small quiet" data-garantia="${c.id}|${p.id}">Usar garantía</button>`}`: g.usada? `<span class="pill plain">Garantía usada</span>`:""}</span></div>
         ${p.items&&p.items.length? (p.items.some(it=>!it.sp)? `<div class="meta">${p.items.filter(it=>!it.sp).map(it=>`${it.q} × ${esc(it.n)} (${money(it.precio)})`).join(" · ")}</div>` : "") + lineasSP(c,p) : (p.perfumes?`<div class="meta">${esc(p.perfumes)}</div>`:"")}
         ${loc && +p.semanas? `<div class="meta">Paga en ${p.semanas} semana${+p.semanas===1?"":"s"} de ${money(pagoSemanal(p))} · lleva ${(p.abonos||[]).length} pago${(p.abonos||[]).length===1?"":"s"}${pc?` · próximo: ${fecha(pc)}`:""}</div>`:""}
         ${!loc && fueEnviado(p)? `<div class="meta">Enviado${p.fechaEnvio?" el "+fecha(p.fechaEnvio):""} por ${esc(p.paqueteria||"paquetería")}${p.guia?` · Guía: <strong style="color:var(--ink)">${esc(p.guia)}</strong>`:" · falta número de guía"}</div>`:""}
         ${(p.abonos||[]).length? `<div class="meta">Pagos: anticipo ${money(p.anticipo||0)} · ${p.abonos.map(a=>`${fecha(a.fecha)} ${money(a.monto)}`).join(" · ")}</div>`:""}
-        ${p.ganancia!=null?(()=>{ const cm=(comisionPorPedido()[p.id]||{tot:0}).tot; return `<div class="meta">Tu ganancia: ${money((+p.ganancia||0)-cm)}${cm? ` (ya sin ${money(cm)} de comisión del negocio)` : ""}</div>`; })():""}
+        ${p.ganancia!=null?(()=>{ const cm=(comisionPorPedido()[p.id]||{tot:0}).tot, ct=+p.comTerminal||0; return `<div class="meta">Tu ganancia: ${money((+p.ganancia||0)-cm-ct)}${cm? ` (ya sin ${money(cm)} de comisión del negocio)` : ""}${ct? ` (ya sin ${money(ct)} de terminal)` : ""}</div>`; })():""}
+        ${!c.ejemplo && !canalPed(p)? `<label class="meta row" style="gap:6px;align-items:center">Asignar canal<select data-canalq="p|${c.id}|${p.id}" style="width:auto">${opcionesCanal("", true)}</select></label>` : ""}
         <div class="msg" id="${nid}" style="display:none">${esc(notaTabla(c,p).t)}</div>
         <div class="row"><button class="small ghost" data-copynota="${c.id}|${p.id}">Copiar nota</button><button class="small ghost" data-notapdf="${c.id}|${p.id}">Nota en PDF</button><button class="small ghost" data-notaxls="${c.id}|${p.id}">Nota en Excel</button>${c.ejemplo?"":`${s>0?`<button class="small" data-abono="${c.id}|${p.id}">Registrar pago</button>`:""}<button class="small quiet" data-editped="${c.id}|${p.id}">Editar</button><button class="small quiet" data-delped="${c.id}|${p.id}">Cancelar pedido</button>`}</div>
       </div>`;}).join("");
@@ -959,6 +960,10 @@ function formPedido(c, ped){
     <label for="fpVend">¿Quién hizo la venta?<select id="fpVend">${SOCIOS_EQ.map(x=>`<option ${(ped.vend||vendCliente(c))===x?"selected":""}>${x}</option>`).join("")}</select></label>
     <label for="fpFecha">Fecha del pedido<input id="fpFecha" type="date" value="${esc(ped.fecha)}" required></label>
     ${(()=>{ const ns=negociosActivos(), act=ped.negocioId && !ns.some(n=>n.id===ped.negocioId)? negocioPor(ped.negocioId) : null; const l=act? ns.concat([act]) : ns; return l.length? `<label for="fpNeg">Vino de:<select id="fpNeg"><option value="">Ninguno</option>${l.map(n=>`<option value="${n.id}" ${n.id===ped.negocioId?"selected":""}>${esc(n.nombre)}</option>`).join("")}</select></label>` : ""; })()}
+    <div class="fields">
+      <label for="fpCanal">Dónde se vendió<select id="fpCanal">${opcionesCanal(ed? canalPed(ped) : canalDefecto(ped.vend||vendCliente(c)), true)}</select></label>
+      <label for="fpForma">Forma de pago<select id="fpForma">${opcionesPago(ed? (ped.pago||"") : pagoDefecto(ped.vend||vendCliente(c)))}</select></label>
+    </div>
     <label for="fpBuscar">Tu catálogo (escribe para filtrar)<input id="fpBuscar" placeholder="Escribe nombre o marca, ej. Yara, Armaf, Hawas" autocomplete="off"></label>
     <p class="meta" id="fpCuenta" style="margin:4px 0 2px"></p><div class="results" id="fpRes" style="max-height:300px;overscroll-behavior:contain;border:1px solid var(--line,#ddd);border-radius:10px;padding:6px"></div>
     <div><strong>Perfumes del pedido</strong></div>
@@ -1019,7 +1024,9 @@ function formPedido(c, ped){
     const resta = Math.max(0, r.total - ant - pagAb);
     $("#fpSum").innerHTML = `<div><small>Piezas</small><b>${r.pz}</b></div><div><small>Escala</small><b style="font-size:1rem">${r.pz?tierLabel(r.pz):"—"}${r.det.some(d=>d.oro)?" + Oro":""}</b></div>
       <div><small>Total a cobrar</small><b>${money(r.total)}</b></div><div><small>Resta por cobrar</small><b>${money(resta)}</b></div>
-      <div><small>Lo que te costó</small><b>${money(r.costo)}</b></div><div><small>Tu ganancia</small><b style="color:${r.gan>=0?"var(--good)":"var(--bad)"}">${money(r.gan)}</b></div>`;
+      <div><small>Lo que te costó</small><b>${money(r.costo)}</b></div><div><small>Tu ganancia${comTerminal(r.total, $("#fpForma").value)? " (sin terminal)" : ""}</small><b style="color:${r.gan-comTerminal(r.total, $("#fpForma").value)>=0?"var(--good)":"var(--bad)"}">${money(r.gan-comTerminal(r.total, $("#fpForma").value))}</b></div>`;
+    // Con "Vino de" un negocio, el canal es Consignación
+    if($("#fpNeg")){ const cons=!!$("#fpNeg").value; if(cons) $("#fpCanal").value="consig"; $("#fpCanal").disabled=cons; }
     if(loc){
       const ent = $("#fpEntregado").value==="si", n = modoPago==="liquido"? 0 : (+$("#fpSemanas").value||0);
       $("#fpEntBox").style.display = ent? "" : "none";
@@ -1057,6 +1064,7 @@ function formPedido(c, ped){
   $("#fPed").addEventListener("change", e=>{ const pi=e.target.closest("[data-lpi]"); if(pi){ const ix=+pi.dataset.lpi; if(lines[ix]) lines[ix].pm = Math.max(0, +pi.value||0); } const i=e.target.closest("[data-lqi]"); if(i){ const ix=+i.dataset.lqi; if(lines[ix]){ lines[ix].q=Math.max(0,+i.value||0); if(!lines[ix].q) lines.splice(ix,1); } } setTimeout(resumen,0); });
   $("#fPed").addEventListener("input", e=>{ if(e.target.matches("#fpAnt")) antTocado = true; if(e.target.matches("#fpDesc,#fpEnvCob,#fpEnvCosto,#fpAnt")) resumen(); });
   $("#fpPago").addEventListener("change", resumen);
+  ["#fpForma","#fpNeg"].forEach(sel=>{ if($(sel)) $(sel).addEventListener("change", ()=>{ if(sel==="#fpNeg" && !$("#fpNeg").value && $("#fpCanal").value==="consig") $("#fpCanal").value=canalDefecto(v("#fpVend")); resumen(); }); });
   resumen();
   $("#fPed").addEventListener("submit", ev=>{
     ev.preventDefault();
@@ -1075,6 +1083,9 @@ function formPedido(c, ped){
     delete ped.estado;
     c.pedidos = c.pedidos||[];
     const negSel=$("#fpNeg")? $("#fpNeg").value : (ped.negocioId||""); if(negSel) data.negocioId=negSel; else if(ed) delete ped.negocioId;
+    data.canal = negSel? "consig" : $("#fpCanal").value; data.pago = $("#fpForma").value; data.comTerminal = comTerminal(r.total, data.pago);
+    if(!data.canal){ delete data.canal; if(ed) delete ped.canal; } if(!data.pago){ delete data.pago; if(ed) delete ped.pago; } if(!data.comTerminal){ delete data.comTerminal; if(ed) delete ped.comTerminal; }
+    recordarCanal(data.vend, data.canal, data.pago);
     if(ed){ Object.assign(ped, data); } else c.pedidos.push(Object.assign({id:uid(), seg:{}, garantia:{}, abonos:[]}, data));
     save(); cerrar(); renderAll(); toast("Pedido guardado");
   });
@@ -1138,7 +1149,7 @@ const CAT_GASTO = ["Envíos y paquetería","Empaque y etiquetas","Publicidad","T
 const PAGADOR = ["Caja del negocio","Braulio","Santiago"];
 const FIN_KEYS = ["gastos","pagosIan","restocks","prestamos","abonosPrestamo","abiertos","ventasDec","abonosDec","negocios","consignas","cortes"];
 function finz(){ S.finanzas = S.finanzas || {}; FIN_KEYS.forEach(k=>{ if(!Array.isArray(S.finanzas[k])) S.finanzas[k]=[]; }); return S.finanzas; }
-function todasFin(){ const out={borrados:[]}; FIN_KEYS.forEach(k=>out[k]=[]); const add=(f,quien,mio)=>{ if(!f) return; FIN_KEYS.forEach(k=>(f[k]||[]).forEach(x=>{ if(!x) return; const o=Object.assign({_quien:quien, _mio:mio, _tipo:k}, x); if(x.borrado) out.borrados.push(o); else out[k].push(o); })); }; add(finz(), yo(), true); Object.values(OTROS).forEach(d=>{ if(d) add(d.finanzas, d.persona||"Santiago", false); }); return out; }
+function todasFin(){ const out={borrados:[]}; FIN_KEYS.forEach(k=>out[k]=[]); const add=(f,quien,mio)=>{ if(!f) return; FIN_KEYS.forEach(k=>(f[k]||[]).forEach(x=>{ if(!x) return; const o=Object.assign({_quien:quien, _mio:mio, _tipo:k}, x); if(x.borrado) out.borrados.push(o); else out[k].push(o); })); }; add(finz(), yo(), true); Object.values(OTROS).forEach(d=>{ if(d) add(d.finanzas, d.persona||"Santiago", false); }); return ajustarGastosLocal(out); }
 // Las piezas de un restock marcadas "para pedidos sobre pedido" (it.paraPedido) no se suman al stock: ya están vendidas
 function restockPorPerfume(){ const m={}; const add=f=>((f&&f.restocks)||[]).filter(r=>r&&!r.yaEnStock&&!r.borrado).forEach(r=>(r.items||[]).forEach(it=>{ if(it&&it.id) m[it.id]=(m[it.id]||0)+Math.max(0,(+it.q||0)-(+it.paraPedido||0)); })); add(S.finanzas); Object.values(OTROS).forEach(d=>add(d&&d.finanzas)); return m; }
 // Piezas sobre pedido que esperan llegar de Ian (Por pedir o Pedido a Ian), tuyas y de tu socio
@@ -1251,7 +1262,7 @@ function renderGastos(){
   $("#gGastos").innerHTML = (gMes.length? `<div class="meta"><strong>Total ${money(totMes)}</strong> · ${Object.entries(porCat).sort((a,b)=>b[1]-a[1]).map(([k,v])=>esc(k)+" "+money(v)).join(" · ")}</div>` : "") +
     (gMes.length? gMes.map(g=>`<div class="item"><div class="row between"><strong>${esc(g.concepto||g.categoria)}</strong><span class="num">${money(g.monto)}</span></div>
       <div class="meta">${fecha(g.fecha)} · ${esc(g.categoria||"Otro")} · pagó ${esc(g.pagadoPor||"Caja del negocio")}${g.notas? " · "+esc(g.notas):""}</div>
-      ${g._mio? `<div class="row" style="gap:6px"><button class="small quiet" data-editg="${g.id}">Editar</button><button class="small quiet" data-delg="${g.id}">Borrar</button></div>` : `<div class="meta">Registrado por ${esc(g._quien)}</div>`}</div>`).join("")
+      ${g.auto==="terminal"? `<div class="meta">Comisión de terminal: se registra sola con la venta con tarjeta.</div>` : g._tpl? `<div class="meta">Gasto mensual del local: se cambia en la pestaña Local.</div>` : g._mio? `<div class="row" style="gap:6px"><button class="small quiet" data-editg="${g.id}">Editar</button><button class="small quiet" data-delg="${g.id}">Borrar</button></div>` : `<div class="meta">Registrado por ${esc(g._quien)}</div>`}</div>`).join("")
     : `<p class="empty">No hay gastos registrados en este mes.</p>`);
 }
 function formGasto(g){
@@ -1431,7 +1442,7 @@ document.addEventListener("click", e=>{
   else if((b=e.target.closest("[data-abonar]"))) formAbonoPrestamo(b.dataset.abonar);
   else if((b=e.target.closest("[data-liquidar]"))) formAbonoPrestamo(b.dataset.liquidar, true);
   else if((b=e.target.closest("[data-pagarr]"))) formPagoIan(b.dataset.pagarr);
-  else if((b=e.target.closest("[data-editg]"))){ const g=finz().gastos.find(x=>x.id===b.dataset.editg); if(g) formGasto(g); }
+  else if((b=e.target.closest("[data-editg]"))){ const g=finz().gastos.find(x=>x.id===b.dataset.editg); if(g) (g.local? formGastoLocal(g) : formGasto(g)); }
   else if((b=e.target.closest("[data-restfin]"))){
     const [k,id]=b.dataset.restfin.split("|"), f=finz(), x=(f[k]||[]).find(y=>y.id===id); if(!x) return;
     const limpiar=o=>{ delete o.borrado; delete o.borradoPor; delete o.borradoCon; };
@@ -1483,7 +1494,7 @@ function renderDecants(){
   if(!dMesSel) dMesSel=mes;
   const vent=F.ventasDec, abs=F.abonosDec;
   const piezas = v=>(v.items||[]).reduce((s,i)=>s+(+i.q||0),0);
-  const ganV = v=>(v.items||[]).reduce((s,i)=>s+(+i.q||0)*((+i.precio||0)-(+i.costo||0)-(+i.comision||0)),0); // con comisión: precio − costo − comisión
+  const ganV = v=>gananciaDec(v); // precio − costo − comisión del negocio − terminal
   const vMes=vent.filter(v=>(v.fecha||"").startsWith(mes)), vHoy=vent.filter(v=>v.fecha===hoy);
   const fiado = vent.filter(v=>!v.corte).map(v=>({v, saldo:Math.max(0,(+v.total||0)-pagadoDec(v,abs))})).filter(x=>x.saldo>0.5).sort((a,b)=>(a.v.cobrar||"").localeCompare(b.v.cobrar||""));
   const totFiado = fiado.reduce((s,x)=>s+x.saldo,0);
@@ -1524,7 +1535,8 @@ function renderDecants(){
   $("#dVentas").innerHTML = vSel.length? Object.entries(porDia).map(([d,vs])=>{
     const tot=vs.reduce((s,v)=>s+(+v.total||0),0), pz=vs.reduce((s,v)=>s+piezas(v),0), lug=[...new Set(vs.map(v=>v.lugar).filter(Boolean))];
     return `<div style="display:grid;gap:6px"><div class="meta"><strong>${fecha(d)}</strong> · ${pz} decants · ${money(tot)} · ganancia ${money(vs.reduce((s,v)=>s+ganV(v),0))}${lug.length?" · "+esc(lug.join(", ")):""}</div>
-      ${vs.map(v=>{ const sal=Math.max(0,(+v.total||0)-pagadoDec(v,abs)); return `<div class="item"><div class="row between" style="gap:6px;flex-wrap:wrap"><strong>${(v.items||[]).map(i=>`${i.q} × ${esc(i.n)} ${i.ml} ml`).join(", ")}</strong><span class="num">${money(v.total)}</span></div>
+      ${vs.map(v=>{ const sal=Math.max(0,(+v.total||0)-pagadoDec(v,abs)); return `<div class="item"><div class="row between" style="gap:6px;flex-wrap:wrap"><strong>${(v.items||[]).map(i=>`${i.q} × ${esc(i.n)} ${i.ml} ml`).join(", ")}</strong><span class="row" style="gap:6px">${pillCanal(canalDec(v))}${pillPago(v.pago)}<span class="num">${money(v.total)}</span></span></div>
+        ${!canalDec(v) && v._mio? `<label class="meta row" style="gap:6px;align-items:center">Asignar canal<select data-canalq="d|${v.id}" style="width:auto">${opcionesCanal("", true)}</select></label>` : ""}
         <div class="meta">${v.cliente? esc(v.cliente)+" · ":""}${v.lugar? esc(v.lugar)+" · ":""}${v.corte? `corte del negocio · comisión ${money((v.items||[]).reduce((s,i)=>s+(+i.q||0)*(+i.comision||0),0))}` : sal>0.5? `debe ${money(sal)}` : "pagado"} · vendió ${esc(v.vend||v._quien)}</div>
         ${v.corte? "" : v._mio? `<div class="row"><button class="small quiet" data-deldec="ventasDec|${v.id}">Borrar</button></div>`:""}</div>`; }).join("")}</div>`; }).join("")
     : `<p class="empty">No hay ventas de decants en este mes.</p>`;
@@ -1603,6 +1615,8 @@ function formVentaDec(){
     <div class="fields">
       <label for="vdLugar">¿Dónde?<input id="vdLugar" list="vdLugares" placeholder="Ej. Fábrica de calzado, Instagram" value="${esc(lugares[0]||"")}"><datalist id="vdLugares">${lugares.concat(["Instagram","Facebook","TikTok","WhatsApp"]).map(l=>`<option value="${esc(l)}">`).join("")}</datalist></label>
       <label for="vdPago">¿Cómo pagó?<select id="vdPago"><option value="todo">Pagó todo</option><option value="fiado">Fiado / dejó una parte</option></select></label>
+      <label for="vdCanal">Dónde se vendió<select id="vdCanal">${opcionesCanal(canalDefecto(yo()), true)}</select></label>
+      <label for="vdForma">Forma de pago<select id="vdForma">${opcionesPago(pagoDefecto(yo()))}</select></label>
     </div>
     <div class="fields" id="vdFiado" style="display:none">
       <label for="vdCli">Nombre<input id="vdCli" placeholder="Ej. Juan, línea 3"></label>
@@ -1614,12 +1628,13 @@ function formVentaDec(){
     <div class="row" style="justify-content:flex-end"><button type="button" class="quiet" data-cerrar>Cancelar</button><button type="submit">Guardar venta</button></div>
   </form>`);
   const items=()=>{ const out=[]; act.forEach(({a})=>[5,10].forEach(ml=>{ const n=q[a.id+"|"+ml]||0; if(n>0) out.push({abierto:a.id, perfume:a.perfume, n:a.n, ml, q:n, precio:precioDec(a,ml), costo:Math.round(costoDec(a,ml)*100)/100}); })); return out; };
-  const res=()=>{ const it=items(), t=it.reduce((s,i)=>s+i.q*i.precio,0), g=it.reduce((s,i)=>s+i.q*(i.precio-i.costo),0); $("#vdRes").innerHTML=`<div><small>Decants</small><b>${it.reduce((s,i)=>s+i.q,0)}</b></div><div><small>Total a cobrar</small><b>${money(t)}</b></div><div><small>Ganancia</small><b>${money(g)}</b></div>`; };
+  const res=()=>{ const it=items(), t=it.reduce((s,i)=>s+i.q*i.precio,0), g=it.reduce((s,i)=>s+i.q*(i.precio-i.costo),0)-comTerminal(t, $("#vdForma").value); $("#vdRes").innerHTML=`<div><small>Decants</small><b>${it.reduce((s,i)=>s+i.q,0)}</b></div><div><small>Total a cobrar</small><b>${money(t)}</b></div><div><small>Ganancia</small><b>${money(g)}</b></div>`; };
   $("#fVDec").addEventListener("click", e=>{ const b=e.target.closest("[data-vdq]"); if(!b) return; const [id,ml,d]=b.dataset.vdq.split("|"), k=id+"|"+ml, x=act.find(y=>y.a.id===id), m=(+c.merma||0);
     const usadoForm=[5,10].reduce((s,mm)=>s+(q[id+"|"+mm]||0)*(mm+m),0), nuevo=Math.max(0,(q[k]||0)+(+d));
     if(+d>0 && usadoForm+(+ml)+m > x.resta+0.01){ toast(`Ya no alcanza el ${x.a.n}`); return; }
     q[k]=nuevo; $(`#vd_${id}_${ml}`).value=nuevo; res(); });
   $("#vdPago").addEventListener("change", ()=>{ $("#vdFiado").style.display = $("#vdPago").value==="fiado"? "" : "none"; });
+  $("#vdForma").addEventListener("change", ()=>res());
   res();
   $("#fVDec").addEventListener("submit", ev=>{ ev.preventDefault();
     const it=items(); if(!it.length){ toast("Agrega al menos un decant"); return; }
@@ -1627,6 +1642,7 @@ function formVentaDec(){
     if(fiado && !$("#vdCli").value.trim()){ toast("Escribe el nombre de quien te debe"); return; }
     const pag = fiado? Math.min(total, +$("#vdAnt").value||0) : total, d=new Date();
     finz().ventasDec.push({id:uid(), fecha:hoyISO(), hora:d.toTimeString().slice(0,5), items:it, total, pagado:pag, lugar:$("#vdLugar").value.trim(), cliente:fiado? $("#vdCli").value.trim() : "", tel:fiado? $("#vdTel").value.trim() : "", cobrar:fiado? $("#vdCobrar").value : null, vend:yo(), por:yo()});
+    { const nv=finz().ventasDec[finz().ventasDec.length-1], cn=$("#vdCanal").value, fp=$("#vdForma").value, ct=comTerminal(total, fp); if(cn) nv.canal=cn; if(fp) nv.pago=fp; if(ct) nv.comTerminal=ct; recordarCanal(yo(), cn, fp); }
     saveFinanzas(); cerrar(); renderAll(); toast(fiado? `Venta guardada: te deben ${money(total-pag)}` : `Venta guardada: ${money(total)}`); });
 }
 function formAbonoDec(vid, todo){
@@ -2005,7 +2021,7 @@ function formCorte(negId){
     cambia.forEach(x=>{ x.estado=est[x.id]; x.fechaEstado=hoy; x.corte=corteId; });
     let ventaId=null;
     if(k.vend.length){ const vi=k.vend.map(x=>({abierto:x.abiertoId, perfume:x.perfume, n:x.n, ml:x.ml, q:1, precio:+x.precio||0, costo:+x.costo||0, comision:+x.comision||0, consigna:x.id, perdido:x.estado==="perdido"||undefined}));
-      ventaId=uid(); f.ventasDec.push({id:ventaId, fecha:hoy, hora:d.toTimeString().slice(0,5), items:vi, total:k.tv, pagado:k.tv-k.tc, lugar:n.nombre, negocio:negId, corte:corteId, vend:yo(), por:yo()}); }
+      ventaId=uid(); f.ventasDec.push({id:ventaId, fecha:hoy, hora:d.toTimeString().slice(0,5), items:vi, total:k.tv, pagado:k.tv-k.tc, lugar:n.nombre, negocio:negId, corte:corteId, canal:"consig", vend:yo(), por:yo()}); }
     const act=abiertosActivos().map(x=>x), q={}; Object.values(resurt).forEach(v=>{ if(v.q>0) q[v.a.id+"|"+v.ml]=(q[v.a.id+"|"+v.ml]||0)+v.q; });
     const nuevas=nuevasConsignas(act.filter(x=>[5,10].some(ml=>q[x.a.id+"|"+ml])), q, negId); nuevas.forEach(x=>{ x.corteOrigen=corteId; f.consignas.push(x); });
     const corte={id:corteId, negocioId:negId, fecha:hoy, hora:d.toTimeString().slice(0,5), vendidos:k.vend.filter(x=>x.estado==="vendido").map(x=>x.id), perdidos:k.vend.filter(x=>x.estado==="perdido").map(x=>x.id), devueltos:cambia.filter(x=>x.estado==="devuelto").map(x=>x.id),
@@ -2483,7 +2499,7 @@ $("#btnNuevoPerf").addEventListener("click", ()=>{
 });
 
 /* ===================== NAVEGACIÓN ===================== */
-const VIEWS = ["hoy","estados","aroma","clientes","ventas","gastos","decants","socios","compras","mensajes","calculadora","catalogo"];
+const VIEWS = ["hoy","estados","aroma","clientes","ventas","gastos","decants","socios","compras","mensajes","calculadora","catalogo","local"];
 function route(){
   let v = (location.hash||"").slice(1); if(!VIEWS.includes(v)) v = "hoy";
   VIEWS.forEach(x=>{ document.getElementById("v-"+x).classList.toggle("on", x===v); });
@@ -2527,9 +2543,9 @@ function addMeses(iso, n){ const d=new Date(iso+"T12:00:00"); d.setMonth(d.getMo
 function ventasSocio(socio){
   const out=[], CP=comisionPorPedido();
   todosPedidos().forEach(({p,vend})=>{ if(!p || vend!==socio) return; const pz=(p.items||[]).reduce((a,i)=>a+(+i.q||0),0) || (+p.piezas||0);
-    out.push({tipo:"frasco", fecha:p.fecha||"", monto:+p.total||0, gan:(+p.ganancia||0)-((CP[p.id]||{}).tot||0), pz}); });
+    out.push({tipo:"frasco", fecha:p.fecha||"", monto:+p.total||0, gan:gananciaPedido(p, CP), pz, local:canalPed(p)==="local"}); });
   todasFin().ventasDec.forEach(v=>{ if((v.vend||v._quien)!==socio) return; const it=v.items||[];
-    out.push({tipo:"decant", fecha:v.fecha||"", monto:+v.total||0, gan:it.reduce((s,i)=>s+(+i.q||0)*((+i.precio||0)-(+i.costo||0)-(+i.comision||0)),0), pz:it.reduce((s,i)=>s+(+i.q||0),0)}); });
+    out.push({tipo:"decant", fecha:v.fecha||"", monto:+v.total||0, gan:gananciaDec(v), pz:it.reduce((s,i)=>s+(+i.q||0),0), local:canalDec(v)==="local"}); });
   return out.filter(x=>x.fecha);
 }
 function estadoMeta(vendido, esperado){ const r = esperado>0? vendido/esperado : 1; return r>=1? {cls:"good", t:"Vas arriba"} : r>=0.8? {cls:"warn", t:"Vas cerca"} : {cls:"bad", t:"Vas abajo"}; }
@@ -2542,9 +2558,9 @@ function calcMeta(socio){
   const anio=suma(m.inicio, hoy), dAnio=Math.max(0, Math.min(diffDays(hoy, m.inicio)+1, diffDays(fin, m.inicio))), totAnio=diffDays(fin, m.inicio);
   const ult4=suma(addDays(hoy,-27), hoy);
   const r={m, semMeta, mesMeta, hoy, lun,
-    sem:{v:tot(sem), gan:sem.reduce((s,x)=>s+x.gan,0), esp:semMeta*dSem/7},
-    mes:{v:tot(mes), gan:mes.reduce((s,x)=>s+x.gan,0), esp:mesMeta*dMes/nMes, frascos:mes.filter(x=>x.tipo==="frasco").reduce((s,x)=>s+x.pz,0), decants:mes.filter(x=>x.tipo==="decant").reduce((s,x)=>s+x.pz,0)},
-    anio:{v:tot(anio), gan:anio.reduce((s,x)=>s+x.gan,0), esp:m.anual*dAnio/Math.max(1,totAnio), empezo: hoy>=m.inicio},
+    sem:{v:tot(sem), gan:sem.reduce((s,x)=>s+x.gan,0), esp:semMeta*dSem/7, loc:tot(sem.filter(x=>x.local))},
+    mes:{v:tot(mes), gan:mes.reduce((s,x)=>s+x.gan,0), esp:mesMeta*dMes/nMes, loc:tot(mes.filter(x=>x.local)), frascos:mes.filter(x=>x.tipo==="frasco").reduce((s,x)=>s+x.pz,0), decants:mes.filter(x=>x.tipo==="decant").reduce((s,x)=>s+x.pz,0)},
+    anio:{v:tot(anio), gan:anio.reduce((s,x)=>s+x.gan,0), loc:tot(anio.filter(x=>x.local)), esp:m.anual*dAnio/Math.max(1,totAnio), empezo: hoy>=m.inicio},
     ritmo:tot(ult4)*13};
   ["sem","mes","anio"].forEach(k=>r[k].est=estadoMeta(r[k].v, r[k].esp));
   r.ritmoEst=estadoMeta(r.ritmo, m.anual);
@@ -2577,9 +2593,9 @@ function renderMeta(){
   box.innerHTML = `<div class="row between" style="flex-wrap:wrap;gap:8px"><h3>Meta de ${socio}</h3><button class="small ghost" data-editmeta="${socio}">Editar meta</button></div>
     <p class="meta">Meta del ${fecha(r.m.inicio)} al ${fecha(addMeses(r.m.inicio,12))}: ${money(r.m.anual)} al año · ${money(r.mesMeta)} al mes · ${money(r.semMeta)} a la semana. Cuenta pedidos de frascos y decants (también los de negocios) por la fecha del pedido o de la venta.</p>
     <div class="tiles">
-      ${tile("Esta semana (lun a dom)", r.sem.v, r.semMeta, r.sem.est, `Deberías llevar ${money(r.sem.esp)} a hoy · ganancia ${money(r.sem.gan)}`)}
-      ${tile("Este mes", r.mes.v, r.mesMeta, r.mes.est, `Frascos ${r.mes.frascos} / ${r.m.frascosMes} · decants ${r.mes.decants} / ${r.m.decantsMes} · ganancia ${money(r.mes.gan)}`)}
-      ${tile("En el año de la meta", r.anio.v, r.m.anual, r.anio.est, r.anio.empezo? `Deberías llevar ${money(r.anio.esp)} a hoy · ganancia ${money(r.anio.gan)}` : `Empieza el ${fecha(r.m.inicio)}`)}
+      ${tile("Esta semana (lun a dom)", r.sem.v, r.semMeta, r.sem.est, `Deberías llevar ${money(r.sem.esp)} a hoy · del local ${money(r.sem.loc)} · ganancia ${money(r.sem.gan)}`)}
+      ${tile("Este mes", r.mes.v, r.mesMeta, r.mes.est, `Frascos ${r.mes.frascos} / ${r.m.frascosMes} · decants ${r.mes.decants} / ${r.m.decantsMes} · del local ${money(r.mes.loc)} · ganancia ${money(r.mes.gan)}`)}
+      ${tile("En el año de la meta", r.anio.v, r.m.anual, r.anio.est, r.anio.empezo? `Deberías llevar ${money(r.anio.esp)} a hoy · del local ${money(r.anio.loc)} · ganancia ${money(r.anio.gan)}` : `Empieza el ${fecha(r.m.inicio)}`)}
       <div class="tile" style="display:grid;gap:8px"><span>Ritmo</span><b>${money(r.ritmo)}</b><span class="meta" style="text-transform:none;letter-spacing:0">A este paso cerrarías el año en ${money(r.ritmo)} · meta ${money(r.m.anual)} (últimas 4 semanas × 13)</span>${barraMeta(r.ritmo, r.m.anual, r.ritmoEst)}<span class="pill ${r.ritmoEst.cls}" style="justify-self:start">${r.ritmoEst.t}</span></div>
     </div>
     <p>${r.falta>0? `Para llegar este mes te faltan <strong>${money(r.falta)}</strong>: unos <strong>${nF} frasco${nF===1?"":"s"}</strong> o <strong>${nD} decants</strong>.` : `<strong>Ya llegaste a la meta del mes.</strong>`} <span class="meta">Promedio ${r.promFreal? "real" : "estimado"} de ${money(r.promF)} por frasco${r.promFreal? " (últimos 60 días)" : ""} y ${r.promDreal? "real" : "estimado"} de ${money(r.promD)} por decant.</span></p>
@@ -2606,6 +2622,196 @@ function formMeta(socio){
     saveFinanzas(); cerrar(); renderAll(); toast("Meta guardada"); });
 }
 document.addEventListener("click", e=>{ const b=e.target.closest("[data-editmeta]"); if(b) formMeta(b.dataset.editmeta); });
+/* ===================== LOCAL: canal de venta, forma de pago y gastos del local ===================== */
+const CANALES = {local:{t:"Local", cls:"good"}, linea:{t:"En línea / WhatsApp", cls:"plain"}, persona:{t:"Entrega en persona", cls:"amber"}, consig:{t:"Consignación", cls:"warn"}};
+const PAGOS = {efectivo:"Efectivo", transferencia:"Transferencia", tarjeta:"Tarjeta"};
+const CAT_LOCAL = ["Mantenimiento","Mobiliario / arreglo del mostrador","Iluminación","Letrero / publicidad","Internet / datos","Terminal","Bolsas y empaque","Limpieza","Inauguración / promociones","Otro"];
+const TIPO_GL = {arranque:"Arranque", mensual:"Mensual", una:"Una vez"};
+const LS_LOCAL_HOY = "ms_local_hoy", LS_CANAL = "ms_canal_", LS_PAGO = "ms_pago_";
+function lsLeer(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
+function lsPoner(k,v){ try{ if(v==null) localStorage.removeItem(k); else localStorage.setItem(k,v); }catch(e){} }
+function localHoy(){ return lsLeer(LS_LOCAL_HOY)===hoyISO(); }
+function canalDefecto(vend){ return localHoy()? "local" : (lsLeer(LS_CANAL+(vend||yo()))||""); }
+function pagoDefecto(vend){ return lsLeer(LS_PAGO+(vend||yo()))||""; }
+function recordarCanal(vend, canal, pago){ if(canal && canal!=="consig") lsPoner(LS_CANAL+(vend||yo()), canal); if(pago) lsPoner(LS_PAGO+(vend||yo()), pago); }
+function canalPed(p){ return (p && p.canal) || (p && p.negocioId? "consig" : ""); }
+function canalDec(v){ return (v && v.canal) || (v && v.corte? "consig" : ""); }
+function pillCanal(c){ const x=CANALES[c]; return x? `<span class="pill ${x.cls}">${x.t}</span>` : `<span class="pill plain" style="border:1px dashed var(--line);opacity:.8">Sin marcar</span>`; }
+function pillPago(p){ return PAGOS[p]? `<span class="pill plain">${PAGOS[p]}</span>` : ""; }
+function opcionesCanal(sel, conVacio){ return (conVacio? `<option value="">Sin marcar</option>` : "") + Object.entries(CANALES).map(([k,x])=>`<option value="${k}" ${k===sel?"selected":""}>${x.t}</option>`).join(""); }
+function opcionesPago(sel){ return `<option value="">Sin marcar</option>` + Object.entries(PAGOS).map(([k,t])=>`<option value="${k}" ${k===sel?"selected":""}>${t}</option>`).join(""); }
+function localCfg(){ const o=Object.values(OTROS).map(d=>d&&d.finanzas&&d.finanzas.localCfg).find(Boolean)||{}; return Object.assign({}, o, finz().localCfg||{}); }
+// Comisión de la terminal para una venta con tarjeta (vacía mientras no se configure)
+function comTerminal(total, pago){ if(pago!=="tarjeta") return 0; const c=localCfg(), pct=+c.terminalPct||0, fija=+c.terminalFija||0; if(!pct && !fija) return 0; return Math.round(((+total||0)*pct/100 + fija)*100)/100; }
+function gananciaPedido(p, CP){ return (+p.ganancia||0) - (((CP||comisionPorPedido())[p.id]||{}).tot||0) - (+p.comTerminal||0); }
+function gananciaDec(v){ return (v.items||[]).reduce((s,i)=>s+(+i.q||0)*((+i.precio||0)-(+i.costo||0)-(+i.comision||0)),0) - (+v.comTerminal||0); }
+function sigMes(ym){ let [y,m]=ym.split("-").map(Number); m++; if(m>12){ m=1; y++; } return y+"-"+String(m).padStart(2,"0"); }
+// Un gasto mensual del local se repite el mismo día de cada mes hasta que se marque terminado; se puede saltar o cambiar un mes
+function ocurrenciasMensual(g, hoy){
+  const out=[], ini=g.fecha||hoy, dia=+ini.slice(8,10), fin=hoy.slice(0,7); let ym=ini.slice(0,7), n=0;
+  while(ym<=fin && n++<240){ if(g.terminado && ym>g.terminado) break;
+    const f=ym+"-"+String(Math.min(dia, diasMes(ym+"-01"))).padStart(2,"0"), mm=(g.montos||{})[ym];
+    if(f<=hoy && !(g.saltados||[]).includes(ym)) out.push(Object.assign({}, g, {id:g.id+"@"+ym, fecha:f, monto: mm!=null? +mm : (+g.monto||0), _tpl:g.id, _ym:ym}));
+    ym=sigMes(ym); }
+  return out;
+}
+// Se llama desde todasFin(): los gastos mensuales se vuelven uno por mes y la comisión de terminal se agrega sola (ligada a su venta)
+function ajustarGastosLocal(out){
+  const hoy=hoyISO(), gs=[];
+  out.gastos.forEach(g=>{ if(g.local && g.tipo==="mensual") ocurrenciasMensual(g, hoy).forEach(o=>gs.push(o)); else gs.push(g); });
+  const term=(id, fecha, monto, quien, txt)=>gs.push({id:"term-"+id, fecha, concepto:"Comisión de terminal · "+txt, monto, categoria:"Terminal", pagadoPor:"Caja del negocio", local:true, tipo:"una", auto:"terminal", venta:id, _quien:quien, _mio:false, _tipo:"gastos"});
+  todosPedidos().forEach(({c,p,vend})=>{ if(p && +p.comTerminal>0) term(p.id, p.fecha, +p.comTerminal, vend, "pedido de "+(c.nombre||"cliente")); });
+  out.ventasDec.forEach(v=>{ if(+v.comTerminal>0) term(v.id, v.fecha, +v.comTerminal, v.vend||v._quien, "venta de decants"); });
+  out.gastos=gs;
+  return out;
+}
+// Todas las ventas (frascos y decants) con su canal, ya con la ganancia neta
+function ventasCanal(){
+  const out=[], CP=comisionPorPedido();
+  todosPedidos().forEach(({c,p,vend,mio})=>{ if(!p || !p.fecha) return; out.push({tipo:"frasco", id:p.id, c, p, fecha:p.fecha, monto:+p.total||0, gan:gananciaPedido(p,CP), pz:(p.items||[]).reduce((a,i)=>a+(+i.q||0),0)||(+p.piezas||0), canal:canalPed(p), pago:p.pago||"", vend, mio}); });
+  todasFin().ventasDec.forEach(v=>{ if(!v.fecha) return; out.push({tipo:"decant", id:v.id, v, fecha:v.fecha, monto:+v.total||0, gan:gananciaDec(v), pz:(v.items||[]).reduce((s,i)=>s+(+i.q||0),0), canal:canalDec(v), pago:v.pago||"", vend:v.vend||v._quien, mio:v._mio}); });
+  return out;
+}
+function gastosLocal(F){ return (F||todasFin()).gastos.filter(g=>g.local); }
+function aperturaLocal(){ const c=localCfg(); if(c.apertura) return c.apertura; const f=ventasCanal().filter(x=>x.canal==="local").map(x=>x.fecha).concat(gastosLocal().map(g=>g.fecha)).filter(Boolean).sort(); return f[0]||hoyISO(); }
+let lPer = "mes";
+function rangoLocal(per){ const hoy=hoyISO(); return per==="hoy"? [hoy,hoy] : per==="semana"? [lunesDe(hoy),hoy] : per==="mes"? [hoy.slice(0,8)+"01",hoy] : [aperturaLocal(),hoy]; }
+// Utilidad del local en un rango: ganancia de ventas del local (ya sin terminal) − gastos del local sin arranque (la terminal automática ya está restada en la ganancia)
+function resumenLocal(a, b, V, G){
+  V=V||ventasCanal(); G=G||gastosLocal();
+  const vl=V.filter(x=>x.canal==="local" && x.fecha>=a && x.fecha<=b), gl=G.filter(g=>g.fecha>=a && g.fecha<=b);
+  const gastos=gl.filter(g=>g.tipo!=="arranque" && g.auto!=="terminal").reduce((s,g)=>s+(+g.monto||0),0);
+  const ventas=vl.reduce((s,x)=>s+x.monto,0), gan=vl.reduce((s,x)=>s+x.gan,0);
+  return {vl, gl, ventas, gan, gastos, util:gan-gastos, frascos:vl.filter(x=>x.tipo==="frasco").reduce((s,x)=>s+x.pz,0), decants:vl.filter(x=>x.tipo==="decant").reduce((s,x)=>s+x.pz,0)};
+}
+function barrasH(filas, total){ return `<div style="display:grid;gap:8px">${filas.map(([t,v,extra])=>{ const pct=total>0? Math.round(v/total*100) : 0; return `<div style="display:grid;gap:4px"><div class="row between" style="gap:6px"><span>${t}</span><span class="num meta">${money(v)} · ${pct}%${extra||""}</span></div><div class="prog"><i style="width:${pct}%"></i></div></div>`; }).join("")}</div>`; }
+function renderLocal(){
+  const hl=$("#hoyLocal"), V=ventasCanal(), G=gastosLocal(), hoy=hoyISO();
+  if(hl){ const r=resumenLocal(hoy,hoy,V,G); hl.innerHTML = `<a href="#local" style="color:inherit;text-decoration:none">Local hoy: vendido <strong>${money(r.ventas)}</strong> · utilidad <strong style="color:var(--${r.util>=0?"good":"bad"})">${r.util<0?"−":""}${money(Math.abs(r.util))}</strong> <span style="color:var(--accent,var(--gold));text-decoration:underline">Ver local</span></a>`; }
+  const chk=$("#localHoy"); if(chk) chk.checked=localHoy();
+  if(!$("#v-local")) return;
+  document.querySelectorAll("[data-lp]").forEach(b=>b.setAttribute("aria-pressed", b.dataset.lp===lPer?"true":"false"));
+  const [a,b]=rangoLocal(lPer), r=resumenLocal(a,b,V,G);
+  $("#lRango").textContent = a===b? fecha(a) : `${fecha(a)} al ${fecha(b)}`;
+  $("#lTiles").innerHTML = [
+    [money(r.ventas), "ventas del local"],
+    [money(r.gan), "ganancia de esas ventas · ya sin terminal"],
+    [money(r.gastos), "gastos del local · sin arranque"],
+    [`<span style="color:var(--${r.util>=0?"good":"bad"})">${r.util<0?"−":""}${money(Math.abs(r.util))}</span>`, "utilidad del local"],
+    [`${r.frascos} · ${r.decants}`, "frascos · decants vendidos en el local"]
+  ].map(([v,t])=>`<div class="tile"><b>${v}</b><span>${t}</span></div>`).join("");
+  // Borrador del letrero
+  const cfg=localCfg(), hayLetrero=G.some(g=>/letrero/i.test(g.concepto||""));
+  $("#lBorrador").innerHTML = (!hayLetrero && cfg.borradorLetrero!=="descartado")? `<div class="item soon" style="display:grid;gap:6px"><div class="row between" style="flex-wrap:wrap;gap:6px"><strong>Borrador: Letrero — $300</strong><span class="pill warn">Sin guardar</span></div><div class="meta">Letrero / publicidad · Arranque. No cuenta hasta que confirmes el monto.</div><div class="row" style="gap:6px;flex-wrap:wrap"><button class="small" data-lborr="ok">Confirmar monto</button><button class="small quiet" data-lborr="no">Descartar</button></div></div>` : "";
+  // Recuperación de la inversión
+  const ap=aperturaLocal(), tot=resumenLocal(ap,hoy,V,G), arranque=G.filter(g=>g.tipo==="arranque").reduce((s,g)=>s+(+g.monto||0),0);
+  const recuperado=Math.max(0, Math.min(arranque, tot.util)), meses=Math.max(1, diffDays(hoy, ap)/30.4), prom=tot.util/meses, falta=arranque-recuperado;
+  $("#lRec").innerHTML = arranque? `<div class="row between" style="flex-wrap:wrap;gap:6px"><span>Inversión de arranque <strong>${money(arranque)}</strong></span><span class="num">recuperado ${money(recuperado)} (${Math.round(recuperado/arranque*100)}%)</span></div><div class="prog"><i style="width:${Math.round(recuperado/arranque*100)}%"></i></div>
+    <p class="meta">${falta<=0? "Ya se recuperó la inversión del local." : prom>0? `A este ritmo (${money(prom)} de utilidad al mes) faltan unos <strong>${Math.ceil(falta/prom)} mes${Math.ceil(falta/prom)===1?"":"es"}</strong> para recuperarla.` : "Todavía no hay utilidad para estimar cuándo se recupera."} Abrieron el ${fecha(ap)}.</p>`
+    : `<p class="meta">Todavía no hay gastos de arranque. Regístralos con tipo "Arranque" para ver cuándo se recupera la inversión.</p>`;
+  // Canales
+  const vp=V.filter(x=>x.fecha>=a && x.fecha<=b), totV=vp.reduce((s,x)=>s+x.monto,0);
+  $("#lCanales").innerHTML = totV? barrasH(Object.keys(CANALES).map(k=>[CANALES[k].t, vp.filter(x=>x.canal===k).reduce((s,x)=>s+x.monto,0)]).concat([["Sin marcar", vp.filter(x=>!CANALES[x.canal]).reduce((s,x)=>s+x.monto,0)]]), totV) : `<p class="empty">No hay ventas en este periodo.</p>`;
+  // Por vendedor y por día de la semana (solo ventas del local)
+  $("#lVend").innerHTML = r.ventas? barrasH(SOCIOS_EQ.map(s=>[s, r.vl.filter(x=>x.vend===s).reduce((t,x)=>t+x.monto,0)]), r.ventas) : `<p class="empty">No hay ventas del local en este periodo.</p>`;
+  const DSEM=["Lunes","Martes","Miércoles","Jueves","Viernes","Sábado","Domingo"], porDia=DSEM.map(()=>0);
+  r.vl.forEach(x=>{ porDia[(new Date(x.fecha+"T12:00:00").getDay()+6)%7]+=x.monto; });
+  $("#lDias").innerHTML = r.ventas? barrasH(DSEM.map((d,i)=>[d, porDia[i]]), r.ventas) : `<p class="empty">No hay ventas del local en este periodo.</p>`;
+  // Gastos del periodo
+  const gp=r.gl.slice().sort((x,y)=>(y.fecha||"").localeCompare(x.fecha||"")), porCat={};
+  gp.forEach(g=>porCat[g.categoria||"Otro"]=(porCat[g.categoria||"Otro"]||0)+(+g.monto||0));
+  $("#lGastos").innerHTML = gp.length? `<div class="meta"><strong>Total ${money(gp.reduce((s,g)=>s+(+g.monto||0),0))}</strong> · ${Object.entries(porCat).sort((x,y)=>y[1]-x[1]).map(([k,v])=>esc(k)+" "+money(v)).join(" · ")}</div>` + gp.map(g=>`<div class="item"><div class="row between" style="gap:6px;flex-wrap:wrap"><strong>${esc(g.concepto||g.categoria)}</strong><span class="num">${money(g.monto)}</span></div>
+      <div class="meta">${fecha(g.fecha)} · ${esc(g.categoria||"Otro")} · ${TIPO_GL[g.tipo]||"Una vez"} · pagó ${esc(g.pagadoPor||"Caja del negocio")}${g.notas? " · "+esc(g.notas):""}</div>
+      ${g.auto==="terminal"? `<div class="meta">Se registra sola con la venta con tarjeta (ya va restada en su ganancia).</div>` : g._tpl? (g._mio? `<div class="row" style="gap:6px;flex-wrap:wrap"><button class="small quiet" data-lmes="${g._tpl}|${g._ym}">Editar o saltar este mes</button><button class="small quiet" data-ledit="${g._tpl}">Editar el gasto mensual</button></div>` : `<div class="meta">Registrado por ${esc(g._quien)}</div>`)
+        : g._mio? `<div class="row" style="gap:6px"><button class="small quiet" data-ledit="${g.id}">Editar</button><button class="small quiet" data-delg="${g.id}">Borrar</button></div>` : `<div class="meta">Registrado por ${esc(g._quien)}</div>`}</div>`).join("")
+    : `<p class="empty">No hay gastos del local en este periodo.</p>`;
+  // Balance entre socios (todo lo del local; lo de la caja del negocio no cuenta)
+  const puso={}; SOCIOS_EQ.forEach(s=>puso[s]=0); G.forEach(g=>{ if(puso[g.pagadoPor]!=null) puso[g.pagadoPor]+=(+g.monto||0); });
+  const [s1,s2]=SOCIOS_EQ, dif=(puso[s1]-puso[s2])/2;
+  $("#lBalance").innerHTML = `<div class="res">${SOCIOS_EQ.map(s=>`<div><small>Puso ${esc(s)}</small><b>${money(puso[s])}</b></div>`).join("")}</div>
+    <p>${Math.abs(dif)<1? "Van parejos (50/50)." : `<strong>${esc(dif>0? s2 : s1)} le debe ${money(Math.abs(dif))} a ${esc(dif>0? s1 : s2)}</strong> para quedar parejos.`} <span class="meta">No cuenta lo que se pagó con la caja del negocio.</span></p>`;
+}
+function formGastoLocal(g, borrador){
+  const ed=!!(g && g.id);
+  g = g || {};
+  const d = Object.assign({fecha:hoyISO(), categoria:"Mantenimiento", tipo:"una", pagadoPor:PAGADOR[0]}, g);
+  abrir(`<h3 id="ovTitle">${ed? "Editar gasto del local" : "Agregar gasto del local"}</h3>
+  <form id="fGLocal" style="display:grid;gap:10px">
+    ${borrador? `<p class="meta">Es un borrador: revisa el monto antes de guardar.</p>` : ""}
+    <div class="fields">
+      <label for="glFecha">Fecha${d.tipo==="mensual"? " (se repite este día cada mes)" : ""}<input id="glFecha" type="date" required value="${d.fecha}"></label>
+      <label for="glCon">Concepto<input id="glCon" required placeholder="Ej. Foco del mostrador" value="${esc(d.concepto||"")}"></label>
+      <label for="glMonto">Monto ($)<input id="glMonto" type="number" inputmode="decimal" min="1" step="any" required value="${d.monto||""}"></label>
+      <label for="glCat">Categoría<select id="glCat">${CAT_LOCAL.map(c=>`<option ${c===d.categoria?"selected":""}>${c}</option>`).join("")}</select></label>
+      <label for="glTipo">Tipo<select id="glTipo">${Object.entries(TIPO_GL).map(([k,t])=>`<option value="${k}" ${k===d.tipo?"selected":""}>${t}</option>`).join("")}</select></label>
+      <label for="glQuien">Pagó<select id="glQuien">${PAGADOR.map(c=>`<option ${c===d.pagadoPor?"selected":""}>${c}</option>`).join("")}</select></label>
+    </div>
+    <p class="meta" id="glAyuda"></p>
+    ${ed && d.tipo==="mensual"? `<label class="row" style="gap:8px;align-items:center;text-transform:none;letter-spacing:0"><input id="glTerm" type="checkbox" style="width:auto" ${d.terminado?"checked":""}> Ya terminó (no se repite después de ${d.terminado? fecha(d.terminado+"-01").replace(/^\d+ /,"") : "este mes"})</label>` : ""}
+    <label for="glNotas">Notas (opcional)<input id="glNotas" value="${esc(d.notas||"")}"></label>
+    <div class="row" style="justify-content:flex-end"><button type="button" class="quiet" data-cerrar>Cancelar</button><button type="submit">Guardar gasto</button></div>
+  </form>`);
+  const ayuda=()=>{ const t=$("#glTipo").value; $("#glAyuda").textContent = t==="arranque"? "Arranque: inversión de una sola vez para abrir el local. No se resta de la utilidad del mes; cuenta para la recuperación de la inversión." : t==="mensual"? "Mensual: se agrega solo el mismo día de cada mes hasta que lo marques terminado. Cada mes se puede cambiar o saltar." : "Una vez: gasto normal de un día."; };
+  $("#glTipo").addEventListener("change", ayuda); ayuda();
+  $("#fGLocal").addEventListener("submit", ev=>{ ev.preventDefault();
+    const x={concepto:$("#glCon").value.trim(), monto:+$("#glMonto").value||0, categoria:$("#glCat").value, tipo:$("#glTipo").value, pagadoPor:$("#glQuien").value, fecha:$("#glFecha").value, notas:$("#glNotas").value.trim(), local:true};
+    if(x.monto<=0 || !x.concepto) return;
+    const f=finz();
+    if(ed){ const y=f.gastos.find(z=>z.id===g.id); if(!y) return; Object.assign(y, x); if($("#glTerm")){ if($("#glTerm").checked) y.terminado = y.terminado || hoyISO().slice(0,7); else delete y.terminado; } if(y.tipo!=="mensual"){ delete y.terminado; delete y.saltados; delete y.montos; } }
+    else f.gastos.push(Object.assign({id:uid(), por:yo()}, x));
+    saveFinanzas(); cerrar(); renderAll(); toast("Gasto del local guardado"); });
+}
+function formMesLocal(tplId, ym){
+  const f=finz(), g=f.gastos.find(x=>x.id===tplId); if(!g) return;
+  const actual=(g.montos||{})[ym]!=null? +g.montos[ym] : +g.monto||0, nom=new Date(ym+"-15T12:00:00").toLocaleDateString("es-MX",{month:"long",year:"numeric"});
+  abrir(`<h3 id="ovTitle">${esc(g.concepto)} · ${nom}</h3>
+  <form id="fMesL" style="display:grid;gap:10px">
+    <label for="mlMonto">Monto de este mes ($)<input id="mlMonto" type="number" inputmode="decimal" min="0" step="any" value="${actual}"></label>
+    <p class="meta">Solo cambia ${nom}. Para cambiar todos los meses usa "Editar el gasto mensual".</p>
+    <div class="row between" style="flex-wrap:wrap;gap:8px"><span class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="ghost" id="mlSaltar">Saltar este mes</button><button type="button" class="quiet" id="mlTerm">Ya terminó</button></span>
+      <span class="row" style="gap:8px"><button type="button" class="quiet" data-cerrar>Cancelar</button><button type="submit">Guardar</button></span></div>
+  </form>`);
+  const listo=t=>{ saveFinanzas(); cerrar(); renderAll(); toast(t); };
+  $("#mlSaltar").addEventListener("click", ()=>{ g.saltados=(g.saltados||[]).filter(x=>x!==ym).concat([ym]); listo("Se saltó "+nom); });
+  $("#mlTerm").addEventListener("click", ()=>{ g.terminado=ym; listo("Ya no se repite después de "+nom); });
+  $("#fMesL").addEventListener("submit", ev=>{ ev.preventDefault(); g.montos=Object.assign({}, g.montos||{}, {[ym]:+$("#mlMonto").value||0}); listo("Monto de "+nom+" guardado"); });
+}
+function formCfgLocal(){
+  const c=localCfg();
+  abrir(`<h3 id="ovTitle">Configuración del local</h3>
+  <form id="fCfgL" style="display:grid;gap:10px">
+    <div class="fields">
+      <label for="clPct">Comisión de terminal (%)<input id="clPct" type="number" inputmode="decimal" min="0" step="any" placeholder="Sin terminal todavía" value="${c.terminalPct!=null&&c.terminalPct!==""? c.terminalPct : ""}"></label>
+      <label for="clFija">Cuota fija por cobro ($, opcional)<input id="clFija" type="number" inputmode="decimal" min="0" step="any" value="${c.terminalFija||""}"></label>
+      <label for="clAp">Abrimos el local el<input id="clAp" type="date" value="${c.apertura||""}"></label>
+    </div>
+    <p class="meta">Con comisión configurada, cada venta pagada con tarjeta registra sola su comisión como gasto del local (categoría Terminal) y su ganancia se muestra ya con la comisión restada. Si dejas la fecha vacía, se toma la primera venta o gasto del local.</p>
+    <div class="row" style="justify-content:flex-end"><button type="button" class="quiet" data-cerrar>Cancelar</button><button type="submit">Guardar</button></div>
+  </form>`);
+  $("#fCfgL").addEventListener("submit", ev=>{ ev.preventDefault(); const f=finz();
+    f.localCfg=Object.assign({}, localCfg(), {terminalPct:$("#clPct").value===""? "" : +$("#clPct").value, terminalFija:+$("#clFija").value||0, apertura:$("#clAp").value||""});
+    saveFinanzas(); cerrar(); renderAll(); toast("Configuración del local guardada"); });
+}
+document.addEventListener("click", e=>{
+  let b;
+  if((b=e.target.closest("[data-lp]"))){ lPer=b.dataset.lp; renderLocal(); }
+  else if(e.target.closest("#btnGLocal")) formGastoLocal();
+  else if(e.target.closest("#btnCfgLocal")) formCfgLocal();
+  else if((b=e.target.closest("[data-ledit]"))){ const g=finz().gastos.find(x=>x.id===b.dataset.ledit); if(g) formGastoLocal(g); }
+  else if((b=e.target.closest("[data-lmes]"))){ const [id,ym]=b.dataset.lmes.split("|"); formMesLocal(id, ym); }
+  else if((b=e.target.closest("[data-lborr]"))){
+    if(b.dataset.lborr==="ok") formGastoLocal({concepto:"Letrero", monto:300, categoria:"Letrero / publicidad", tipo:"arranque"}, true);
+    else { const f=finz(); f.localCfg=Object.assign({}, localCfg(), {borradorLetrero:"descartado"}); saveFinanzas(); renderAll(); toast("Borrador descartado"); } }
+});
+document.addEventListener("change", e=>{
+  const t=e.target;
+  if(t.id==="localHoy"){ lsPoner(LS_LOCAL_HOY, t.checked? hoyISO() : null); toast(t.checked? "Hoy las ventas nuevas quedan como Local" : "Ya no estás en el local"); renderLocal(); }
+  else if(t.matches("[data-canalq]")){ // asignar canal rápido a ventas viejas
+    const [k,id,id2]=t.dataset.canalq.split("|");
+    if(k==="p"){ const c=S.clientes.find(x=>x.id===id), p=c&&(c.pedidos||[]).find(x=>x.id===id2); if(p && t.value){ p.canal=t.value; save(); renderAll(); toast("Canal asignado"); } }
+    else if(k==="d"){ const v=finz().ventasDec.find(x=>x.id===id); if(v && t.value){ v.canal=t.value; saveFinanzas(); renderAll(); toast("Canal asignado"); } }
+  }
+});
 let vSocio = null;
 function renderVentas(){
   if(!vSocio) vSocio = yo();
@@ -2619,17 +2825,17 @@ function renderVentas(){
   const sp = p=>{ let pend=0, pzPend=0, ganSP=0, ganSPpend=0; (p.items||[]).forEach(it=>{ if(!it||!it.sp) return; const g=((+it.precio||0)-(+it.costo||0))*(+it.q||0); if(estadoSP(it)==="entregado") ganSP+=g; else { pend+=(+it.precio||0)*(+it.q||0); pzPend+=(+it.q||0); ganSPpend+=g; } }); return {pend, pzPend, ganSP, ganSPpend}; };
   const pz = sum(x=>(x.p.piezas || (x.p.items||[]).reduce((a,i)=>a+(+i.q||0),0)) - sp(x.p).pzPend), tot = sum(x=>(+x.p.total||0) - sp(x.p).pend), deb = sum(x=>saldo(x.p));
   const CP = comisionPorPedido(), cp = p=>CP[p.id]||{stock:0, sp:0, tot:0};
-  const ganSP = sum(x=>sp(x.p).ganSP - cp(x.p).sp), ganStock = sum(x=>(+x.p.ganancia||0) - sp(x.p).ganSP - sp(x.p).ganSPpend - cp(x.p).stock), porEntregar = sum(x=>sp(x.p).pend);
+  const ganSP = sum(x=>sp(x.p).ganSP - cp(x.p).sp), ganStock = sum(x=>(+x.p.ganancia||0) - sp(x.p).ganSP - sp(x.p).ganSPpend - cp(x.p).stock - (+x.p.comTerminal||0)), porEntregar = sum(x=>sp(x.p).pend);
   const mes = hoyISO().slice(0,7), pm = ps.filter(x=>(x.p.fecha||"").startsWith(mes));
   $("#vTiles").innerHTML = [[ps.length,"pedidos"],[pz,"piezas vendidas"],[money(tot),"vendido"],[money(ganStock),"ganancia · stock"],[money(ganSP),"ganancia · sobre pedido"],[money(deb),"por cobrar"],[money(pm.reduce((a,x)=>a+(+x.p.total||0)-sp(x.p).pend,0)),"vendido este mes"]].concat(porEntregar? [[money(porEntregar),"sobre pedido por entregar (aún no cuenta)"]] : []).map(([v,t])=>`<div class="tile"><b>${v}</b><span>${t}</span></div>`).join("");
-  $("#vLista").innerHTML = ps.length? ps.map(x=>{ const p=x.p, d=saldo(p); return `<div class="item"><div class="row between"><strong>${esc(x.c.nombre||"Cliente")}${x.c.borrado?` <span class="pill plain">Cliente borrado el ${fecha(x.c.borrado)}</span>`:""}</strong><span class="meta">${p.fecha? fecha(p.fecha):""}${vSocio==="todos"? " · "+esc(x.vend):""}</span></div><div class="meta">${esc(p.perfumes || (p.items||[]).map(i=>i.n+(i.q>1?" x"+i.q:"")).join(", "))}</div><div class="row between"><span class="num">${money(p.total)} · ganancia ${money((+p.ganancia||0)-cp(p).tot)}${cp(p).tot? ` <span class="meta">(ya sin ${money(cp(p).tot)} de comisión del negocio)</span>` : ""}</span>${d>0? `<span class="pill amber">Debe ${money(d)}</span>` : `<span class="pill good">Pagado</span>`}</div>${x.mio? "" : `<p class="meta">Registrado desde la cuenta de ${esc(x.vend)}</p>`}</div>`; }).join("") : `<p class="empty">${vSocio==="todos"? "Todavía no hay ventas registradas." : "Todavía no hay ventas de "+esc(vSocio)+"."}</p>`;
+  $("#vLista").innerHTML = ps.length? ps.map(x=>{ const p=x.p, d=saldo(p); return `<div class="item"><div class="row between"><strong>${esc(x.c.nombre||"Cliente")}${x.c.borrado?` <span class="pill plain">Cliente borrado el ${fecha(x.c.borrado)}</span>`:""}</strong><span class="meta">${p.fecha? fecha(p.fecha):""}${vSocio==="todos"? " · "+esc(x.vend):""}</span></div><div class="meta">${esc(p.perfumes || (p.items||[]).map(i=>i.n+(i.q>1?" x"+i.q:"")).join(", "))}</div><div class="row between"><span class="num">${money(p.total)} · ganancia ${money((+p.ganancia||0)-cp(p).tot-(+p.comTerminal||0))}${cp(p).tot? ` <span class="meta">(ya sin ${money(cp(p).tot)} de comisión del negocio)</span>` : ""}${+p.comTerminal? ` <span class="meta">(ya sin ${money(p.comTerminal)} de terminal)</span>` : ""} ${pillCanal(canalPed(p))}${pillPago(p.pago)}</span>${d>0? `<span class="pill amber">Debe ${money(d)}</span>` : `<span class="pill good">Pagado</span>`}</div>${x.mio? "" : `<p class="meta">Registrado desde la cuenta de ${esc(x.vend)}</p>`}</div>`; }).join("") : `<p class="empty">${vSocio==="todos"? "Todavía no hay ventas registradas." : "Todavía no hay ventas de "+esc(vSocio)+"."}</p>`;
 }
 document.addEventListener("click", e=>{
   let b;
   if((b=e.target.closest("[data-vs]"))){ vSocio = b.dataset.vs; renderVentas(); }
   else if((b=e.target.closest("[data-yo]"))){ S.cfg = S.cfg||{}; S.cfg.persona = b.dataset.yo; vSocio = b.dataset.yo; save(); renderAll(); toast("Ahora registras como "+b.dataset.yo); }
 });
-function renderAll(){ _cfCache = null; normalizar(); existencias(); [renderHoy, renderSocios, renderCompras, renderEstado, renderAroma].forEach(seguro); if(aromaModo==="may") seguro(renderMayoreo); [renderClientes, renderVentas, renderMeta, renderGastos, renderDecants, renderNegocios, renderMensajes, renderCalc, renderCatalogo].forEach(seguro); }
+function renderAll(){ _cfCache = null; normalizar(); existencias(); [renderHoy, renderSocios, renderCompras, renderEstado, renderAroma].forEach(seguro); if(aromaModo==="may") seguro(renderMayoreo); [renderClientes, renderVentas, renderMeta, renderLocal, renderGastos, renderDecants, renderNegocios, renderMensajes, renderCalc, renderCatalogo].forEach(seguro); }
 seguro(fillSelects); seguro(route); cargarSitio(); cargarIan(); initStore().catch(e=>console.error(e));
 
 /* parallax: el titular se mueve más lento que el fondo; las nubes siguen ligeramente el mouse */
