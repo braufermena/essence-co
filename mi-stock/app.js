@@ -685,6 +685,9 @@ function renderHoy(){
       <div class="row"><button class="small" data-copy="${id}">Copiar mensaje</button>${wa?`<a class="btn small ghost" href="${wa}" target="_blank" rel="noopener">Abrir WhatsApp</a>`:""}${accion}</div>
     </div>`;}).join("") : `<p class="empty">No tienes mensajes pendientes esta semana.</p>`);
   $("#hoyGarantias").innerHTML = garantias.length? garantias.sort((a,b)=>a.dd-b.dd).map(g=>`<div class="item ${g.dd<=5?"soon":"okk"} ${g.c.ejemplo?"example":""}"><div class="row between"><strong>${esc(g.c.nombre)}</strong><span class="pill ${g.dd<=5?"warn":"good"}">Vence ${fecha(g.v)}</span></div><div class="meta">${esc(g.p.piezas)} piezas · ${esc(g.p.perfumes||"")}</div></div>`).join("") : `<p class="empty">Ninguna garantía activa.</p>`;
+  const cortes = negociosActivos().filter(n=>n.proxCorte && diffDays(n.proxCorte,hoy)<=7).sort((a,b)=>a.proxCorte.localeCompare(b.proxCorte));
+  $("#hoyCortes").innerHTML = cortes.map(n=>{ const dd=diffDays(n.proxCorte,hoy); return `<span${dd<=0? ` style="color:var(--${dd<0?"bad":"warn"})"` : ""}>${dd<0? "Corte atrasado" : dd===0? "Corte hoy" : "Próximo corte"}: <strong>${esc(n.nombre)}</strong>, ${dd<0?"era el ":""}${fechaDia(n.proxCorte)}</span>`; }).join("<br>");
+  $("#hoyCortes").hidden = !cortes.length;
   $("#hoyTemporada").textContent = TEMPORADA[m];
   const pc = porComprar(), pzc = pc.reduce((a,x)=>a+(+x.p.piezas||0),0), pdc = proxDiaCompra();
   $("#hoyCompra").innerHTML = `<div class="row between"><h3>Día de compra</h3><span class="pill ${pdc.diff===0?"warn":"plain"}">${pdc.diff===0? "Hoy" : pdc.nombre+" "+fecha(pdc.iso)}</span></div>
@@ -1709,6 +1712,12 @@ function consigDe(negId, F){ return (F||todasFin()).consignas.filter(x=>x.negoci
 function cortesDe(negId, F){ return (F||todasFin()).cortes.filter(x=>x.negocioId===negId).sort((a,b)=>(a.fecha||"").localeCompare(b.fecha||"") || (a.hora||"").localeCompare(b.hora||"")); }
 function pendienteNeg(negId, F){ const cs=cortesDe(negId, F); return cs.length? (+cs[cs.length-1].pendiente||0) : 0; }
 function proxCorteNeg(n){ return n.proxCorte || null; }
+const DIAS_CORTE = [[1,"Lunes"],[2,"Martes"],[3,"Miércoles"],[4,"Jueves"],[5,"Viernes"],[6,"Sábado"],[0,"Domingo"]]; // mismo número que getDay()
+function diaSem(iso){ return new Date(iso+"T12:00:00").getDay(); }
+function fechaDia(iso){ return new Date(iso+"T12:00:00").toLocaleDateString("es-MX",{weekday:"long"})+" "+fecha(iso); } // "lunes 22 dic"
+// Mueve la fecha hacia adelante hasta el día de la semana que prefiere el negocio (null = cualquier día)
+function ajustarDiaCorte(fechaISO, diaCorte){ return diaCorte==null? fechaISO : addDays(fechaISO, (+diaCorte-diaSem(fechaISO)+7)%7); }
+function siguienteCorte(n, desde){ return ajustarDiaCorte(addDays(desde, +n.diasCorte||15), n.diaCorte); }
 function restaAbierto(a, F){ return Math.max(0, (+a.ml||0) - usadoAbierto(a, (F||todasFin()).ventasDec)); }
 function abiertosActivos(F){ F=F||todasFin(); return F.abiertos.filter(a=>!a.terminado).map(a=>({a, resta:restaAbierto(a,F)})).sort((x,y)=>(x.a.n||"").localeCompare(y.a.n||"")); }
 function lineaDec(x){ return `${esc(x.n)} ${x.ml} ml`; }
@@ -1852,12 +1861,13 @@ function renderNegocios(){
     const fe=frascosNeg(n.id, EV), feMes=fe.filter(e=>e.fecha.startsWith(mes)), pzMes=feMes.reduce((s,e)=>s+e.q,0), niv=nivelFrascos(pzMes), frPend=fe.reduce((s,e)=>s+e.dif,0);
     const nivTxt = `Frascos este mes: ${pzMes}${niv? ` · Nivel ${niv.nombre}` : ""}${(()=>{ const fal = niv? (niv.sig? niv.sig.desde-pzMes : 0) : frascosCfg().niveles[0].desde-pzMes, a = niv? niv.sigNombre : NOM_NIVEL[0]; return fal>0? ` · le falta${fal===1?"":"n"} ${fal} para ${a}` : ""; })()}`;
     const cls = inactivo? "" : dd==null? "" : dd<0? "due" : dd<=2? "soon" : "";
-    const corteTxt = pc? (dd<0? `Corte atrasado: era el ${fecha(pc)}` : dd===0? "Corte hoy" : `Próximo corte: ${fecha(pc)}${dd<=2? (dd===1?" (mañana)":" (en 2 días)") : ""}`) : "Sin corte programado";
-    const txtWa = `¡Hola${n.contacto? " "+n.contacto : ""}! Paso el ${pc? fecha(pc) : fecha(addDays(hoy, +n.diasCorte||15))} a hacer el corte de los decants. ¿Te queda bien?`;
+    const corteTxt = pc? (dd<0? `Corte atrasado: era el ${fechaDia(pc)}` : dd===0? `Corte hoy, ${fechaDia(pc)}` : `Próximo corte: ${fechaDia(pc)}${dd<=2? (dd===1?" (mañana)":" (en 2 días)") : ""}`) : "Sin corte programado";
+    const txtWa = `¡Hola${n.contacto? " "+n.contacto : ""}! Paso el ${fechaDia(pc || siguienteCorte(n, hoy))} a hacer el corte de los decants. ¿Te queda bien?`;
     const wa = waLink(n.tel, txtWa);
     return `<div class="item ${cls}" style="display:grid;gap:6px;${inactivo?"opacity:.6":""}">
       <div class="row between" style="flex-wrap:wrap;gap:6px"><strong>${esc(n.nombre)} <span class="meta">${esc(n.tipo||"")}${inactivo?" · inactivo":""}</span></strong><span class="pill ${tiene.length?"plain":"warn"}">${tiene.length} decant${tiene.length===1?"":"s"} · ${money(tiene.reduce((s,x)=>s+(+x.precio||0),0))}</span></div>
-      <div class="meta">${inactivo? "Ya no se le dejan decants" : `<span style="${dd!=null&&dd<0?"color:var(--bad);font-weight:600": dd!=null&&dd<=2?"color:var(--warn);font-weight:600":""}">${corteTxt}</span>`} · corte cada ${+n.diasCorte||15} días${pend? ` · <strong style="color:var(--bad)">te debe ${money(pend)} del corte anterior</strong>`:""}${tiene.length? " · "+esc(txtGrupo(tiene)) : ""}</div>
+      <div class="meta row" style="gap:8px;flex-wrap:wrap;align-items:center">${inactivo? "Ya no se le dejan decants" : `<span style="${dd!=null&&dd<0?"color:var(--bad);font-weight:600": dd!=null&&dd<=2?"color:var(--warn);font-weight:600":""}">${corteTxt}</span>${n._mio? ` <button class="small quiet" data-negfecha="${n.id}">${pc? "Cambiar fecha" : "Programar corte"}</button>` : ""}`}</div>
+      <div class="meta">Corte cada ${+n.diasCorte||15} días${n.diaCorte!=null? ", en "+DIAS_CORTE.find(d=>d[0]===+n.diaCorte)[1].toLowerCase() : ""}${pend? ` · <strong style="color:var(--bad)">te debe ${money(pend)} del corte anterior</strong>`:""}${tiene.length? " · "+esc(txtGrupo(tiene)) : ""}</div>
       <div class="meta">${nivTxt}${Math.abs(frPend)>=1? ` · <strong>comisión de frascos por liquidar: ${money(frPend)}</strong>` : ""}</div>
       ${n.contacto||n.tel||n.direccion? `<div class="meta">${[n.contacto, n.tel, n.direccion].filter(Boolean).map(esc).join(" · ")}</div>`:""}
       <div class="row" style="gap:6px;flex-wrap:wrap">${n._mio? `${inactivo? "" : `<button class="small" data-negdejar="${n.id}">Dejar decants</button>`}<button class="small${inactivo?" ghost":""}" data-negcorte="${n.id}" ${tiene.length||pend||Math.abs(frPend)>=1? "" : "disabled"}>Hacer corte</button>` : `<span class="meta">Lo lleva ${esc(n._quien)}</span>`}
@@ -1875,7 +1885,7 @@ function renderNegocios(){
     <p class="meta" style="margin-top:8px">"Revisar si conviene seguir" sale cuando un negocio lleva 30 días o más y vendió menos de 3 decants en los últimos 30 días.</p>` : "";
 }
 function formNegocio(n){
-  const edit=!!n; n=n||{tipo:"Barbería", diasCorte:15, activo:true};
+  const edit=!!n; n=n||{tipo:"Barbería", diasCorte:15, diaCorte:1, activo:true};
   const tiene=edit? consigDe(n.id).filter(x=>x.estado==="enNegocio").length : 0;
   abrir(`<h3 id="ovTitle">${edit? "Editar negocio" : "Agregar negocio"}</h3>
   <form id="fNeg" style="display:grid;gap:10px">
@@ -1886,6 +1896,7 @@ function formNegocio(n){
       <label for="ngTel">WhatsApp<input id="ngTel" type="tel" inputmode="tel" value="${esc(n.tel||"")}"></label>
       <label for="ngDir">Dirección<input id="ngDir" value="${esc(n.direccion||"")}"></label>
       <label for="ngDias">Corte cada (días)<input id="ngDias" type="number" inputmode="numeric" min="1" step="1" value="${+n.diasCorte||15}"></label>
+      <label for="ngDia">Día para ir al corte<select id="ngDia"><option value="">Cualquier día</option>${DIAS_CORTE.map(([k,t])=>`<option value="${k}" ${n.diaCorte!=null&&+n.diaCorte===k?"selected":""}>${t}</option>`).join("")}</select></label>
       ${edit? `<label for="ngProx">Próximo corte<input id="ngProx" type="date" value="${n.proxCorte||""}"></label>` : ""}
     </div>
     <label for="ngNota">Nota<textarea id="ngNota" rows="2">${esc(n.nota||"")}</textarea></label>
@@ -1897,11 +1908,28 @@ function formNegocio(n){
   if(edit) $("#ngBorrar").addEventListener("click", ev=>{ const b=ev.currentTarget; if(!b.dataset.ok){ b.dataset.ok="1"; b.textContent="¿Seguro? Toca otra vez"; return; }
     const x=finz().negocios.find(y=>y.id===n.id); if(!x) return; x.borrado=hoyISO(); x.borradoPor=yo(); saveFinanzas(); cerrar(); renderAll(); toast("Negocio borrado: queda en el historial"); });
   $("#fNeg").addEventListener("submit", ev=>{ ev.preventDefault();
-    const d={nombre:$("#ngNom").value.trim(), tipo:$("#ngTipo").value, contacto:$("#ngCon").value.trim(), tel:$("#ngTel").value.trim(), direccion:$("#ngDir").value.trim(), nota:$("#ngNota").value.trim(), diasCorte:Math.max(1,+$("#ngDias").value||15)};
+    const d={nombre:$("#ngNom").value.trim(), tipo:$("#ngTipo").value, contacto:$("#ngCon").value.trim(), tel:$("#ngTel").value.trim(), direccion:$("#ngDir").value.trim(), nota:$("#ngNota").value.trim(), diasCorte:Math.max(1,+$("#ngDias").value||15), diaCorte:$("#ngDia").value===""? null : +$("#ngDia").value};
     if(!d.nombre){ toast("Escribe el nombre del negocio"); return; }
     if(edit){ const x=finz().negocios.find(y=>y.id===n.id); if(!x) return; Object.assign(x, d, {activo:$("#ngAct").checked, proxCorte:$("#ngProx").value||null}); }
     else finz().negocios.push(Object.assign({id:uid(), activo:true, proxCorte:null, fecha:hoyISO(), por:yo()}, d));
     saveFinanzas(); cerrar(); renderAll(); toast(edit? "Negocio guardado" : `${d.nombre} agregado`); });
+}
+function formFechaCorte(negId){
+  const n=finz().negocios.find(x=>x.id===negId); if(!n) return;
+  const hoy=hoyISO(), act=proxCorteNeg(n) || siguienteCorte(n, hoy), base=act<hoy? hoy : act;
+  const rap={lunes:ajustarDiaCorte(addDays(hoy,1),1), s1:addDays(base,7), s2:addDays(base,14)};
+  abrir(`<h3 id="ovTitle">${n.proxCorte? "Cambiar fecha de corte" : "Programar corte"}: ${esc(n.nombre)}</h3>
+  <form id="fFCorte" style="display:grid;gap:10px">
+    <label for="fcFecha">Próximo corte<input id="fcFecha" type="date" required value="${act}"></label>
+    <div class="row" style="gap:6px;flex-wrap:wrap"><button type="button" class="small ghost" data-fcr="lunes">Próximo lunes</button><button type="button" class="small ghost" data-fcr="s1">+1 semana</button><button type="button" class="small ghost" data-fcr="s2">+2 semanas</button></div>
+    <p class="meta" id="fcDia" aria-live="polite"></p>
+    <div class="row" style="justify-content:flex-end"><button type="button" class="quiet" data-cerrar>Cancelar</button><button type="submit">Guardar</button></div>
+  </form>`);
+  const ver=()=>{ const v=$("#fcFecha").value; $("#fcDia").innerHTML = !v? "" : `Cae en <strong>${fechaDia(v)}</strong>.${[5,6,0].includes(diaSem(v))? `<br><strong style="color:var(--warn)">Ese día el negocio vende más; ¿seguro que quieres ir ese día?</strong>` : ""}`; };
+  $("#fcFecha").addEventListener("input", ver); ver();
+  $("#fFCorte").addEventListener("click", e=>{ const b=e.target.closest("[data-fcr]"); if(b){ $("#fcFecha").value=rap[b.dataset.fcr]; ver(); } });
+  $("#fFCorte").addEventListener("submit", ev=>{ ev.preventDefault(); const v=$("#fcFecha").value, x=finz().negocios.find(y=>y.id===negId); if(!v || !x) return;
+    x.proxCorte=v; saveFinanzas(); cerrar(); renderAll(); toast("Fecha de corte cambiada"); });
 }
 function formConsigCfg(){
   const cfg=consigCfg();
@@ -1966,7 +1994,7 @@ function formDejar(negId){
   $("#fDejar").addEventListener("submit", ev=>{ ev.preventDefault();
     const l=nuevasConsignas(act,q,negId); if(!l.length){ toast("Agrega al menos un decant"); return; }
     const f=finz(); l.forEach(x=>f.consignas.push(x));
-    const x=f.negocios.find(y=>y.id===negId); if(x && !x.proxCorte) x.proxCorte=addDays(hoyISO(), +x.diasCorte||15);
+    const x=f.negocios.find(y=>y.id===negId); if(x && !x.proxCorte) x.proxCorte=siguienteCorte(x, hoyISO());
     saveFinanzas(); cerrar(); renderAll(); toast(`${l.length} decant${l.length===1?"":"s"} en ${n.nombre}`); });
 }
 function formCorte(negId){
@@ -1975,6 +2003,7 @@ function formCorte(negId){
   const pendAnt=pendienteNeg(negId), est={}, resurt={}; let faltanRes=[];
   const fr=frascosNeg(negId).filter(e=>Math.abs(e.dif)>=1).sort((a,b)=>a.fecha.localeCompare(b.fecha)), frTot=fr.reduce((s,e)=>s+e.dif,0); items.forEach(x=>est[x.id]="enNegocio");
   let entregoTocado=false;
+  const ult=cortesDe(negId).pop()||null; // el pendiente sale del último corte, así que no se registra uno anterior a ese
   abrir(`<h3 id="ovTitle">Corte de ${esc(n.nombre)}</h3>
   <form id="fCorte" style="display:grid;gap:10px">
     ${fr.length? `<div class="card" style="display:grid;gap:8px;padding:12px"><div class="row between" style="flex-wrap:wrap;gap:6px"><strong>Frascos completos</strong><span class="meta">comisión ${money(frTot)}</span></div>
@@ -1983,6 +2012,7 @@ function formCorte(negId){
     ${items.length? `<p class="meta">Marca qué pasó con cada decant.</p><div class="list">${items.map(x=>`<div class="item" style="display:grid;gap:6px"><div class="row between" style="gap:6px;flex-wrap:wrap"><strong>${lineaDec(x)}</strong><span class="meta">${money(x.precio)} · comisión ${money(x.comision)} · desde el ${fecha(x.fecha)}</span></div>
       <div class="seg" role="group" aria-label="Qué pasó con ${esc(x.n)} ${x.ml} ml" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));border-radius:14px">${Object.entries({vendido:"Vendido", enNegocio:"Sigue ahí", perdido:"Perdido/roto", devuelto:"Me lo llevo"}).map(([k,t])=>`<button type="button" data-cest="${x.id}|${k}" aria-pressed="${k==="enNegocio"}">${t}</button>`).join("")}</div></div>`).join("")}</div>` : `<p class="meta">No tiene decants ahora; solo registra lo que te entregó del corte anterior.</p>`}
     <div class="fields">
+      <label for="ctFecha">Fecha del corte<input id="ctFecha" type="date" required max="${hoyISO()}" ${ult&&ult.fecha? `min="${ult.fecha}"` : ""} value="${hoyISO()}"></label>
       <label for="ctEnt" id="ctEntL">Me entregó ($)<input id="ctEnt" type="number" inputmode="decimal" min="0" step="any" value="0"></label>
     </div>
     <div class="res" id="ctRes"></div>
@@ -2015,24 +2045,27 @@ function formCorte(negId){
   $("#ctEnt").addEventListener("input", ()=>{ entregoTocado=true; res(); });
   res();
   $("#fCorte").addEventListener("submit", ev=>{ ev.preventDefault();
-    const k=cuentas(), ent=k.lePagas? 0 : Math.max(0,+$("#ctEnt").value||0), hoy=hoyISO(), d=new Date(), corteId=uid();
+    const k=cuentas(), ent=k.lePagas? 0 : Math.max(0,+$("#ctEnt").value||0), fCorte=$("#ctFecha").value, d=new Date(), corteId=uid();
+    if(!fCorte || fCorte>hoyISO()){ toast("La fecha del corte no puede ser futura"); return; }
+    if(ult && fCorte<ult.fecha){ toast(`Ya hay un corte del ${fecha(ult.fecha)}; elige esa fecha o una después`); return; }
+    let hora=d.toTimeString().slice(0,5); if(ult && ult.fecha===fCorte && (ult.hora||"")>hora) hora=ult.hora;
     const cambia=items.filter(x=>est[x.id]!=="enNegocio");
     if(!cambia.length && !ent && !Object.keys(resurt).length && !pendAnt && !fr.length){ toast("Marca al menos un decant o lo que te entregó"); return; }
-    cambia.forEach(x=>{ x.estado=est[x.id]; x.fechaEstado=hoy; x.corte=corteId; });
+    cambia.forEach(x=>{ x.estado=est[x.id]; x.fechaEstado=fCorte; x.corte=corteId; });
     let ventaId=null;
     if(k.vend.length){ const vi=k.vend.map(x=>({abierto:x.abiertoId, perfume:x.perfume, n:x.n, ml:x.ml, q:1, precio:+x.precio||0, costo:+x.costo||0, comision:+x.comision||0, consigna:x.id, perdido:x.estado==="perdido"||undefined}));
-      ventaId=uid(); f.ventasDec.push({id:ventaId, fecha:hoy, hora:d.toTimeString().slice(0,5), items:vi, total:k.tv, pagado:k.tv-k.tc, lugar:n.nombre, negocio:negId, corte:corteId, canal:"consig", vend:yo(), por:yo()}); }
+      ventaId=uid(); f.ventasDec.push({id:ventaId, fecha:fCorte, hora, items:vi, total:k.tv, pagado:k.tv-k.tc, lugar:n.nombre, negocio:negId, corte:corteId, canal:"consig", vend:yo(), por:yo()}); }
     const act=abiertosActivos().map(x=>x), q={}; Object.values(resurt).forEach(v=>{ if(v.q>0) q[v.a.id+"|"+v.ml]=(q[v.a.id+"|"+v.ml]||0)+v.q; });
-    const nuevas=nuevasConsignas(act.filter(x=>[5,10].some(ml=>q[x.a.id+"|"+ml])), q, negId); nuevas.forEach(x=>{ x.corteOrigen=corteId; f.consignas.push(x); });
-    const corte={id:corteId, negocioId:negId, fecha:hoy, hora:d.toTimeString().slice(0,5), vendidos:k.vend.filter(x=>x.estado==="vendido").map(x=>x.id), perdidos:k.vend.filter(x=>x.estado==="perdido").map(x=>x.id), devueltos:cambia.filter(x=>x.estado==="devuelto").map(x=>x.id),
+    const nuevas=nuevasConsignas(act.filter(x=>[5,10].some(ml=>q[x.a.id+"|"+ml])), q, negId); nuevas.forEach(x=>{ x.corteOrigen=corteId; x.fecha=fCorte; f.consignas.push(x); });
+    const corte={id:corteId, negocioId:negId, fecha:fCorte, hora, vendidos:k.vend.filter(x=>x.estado==="vendido").map(x=>x.id), perdidos:k.vend.filter(x=>x.estado==="perdido").map(x=>x.id), devueltos:cambia.filter(x=>x.estado==="devuelto").map(x=>x.id),
       totalVendido:k.tv, totalComision:k.tc, frascos:fr.map(e=>({key:e.key, pedido:e.p.id, n:e.it.n, q:e.q, cliente:e.c.nombre||"", tipo:e.tipo, comision:e.dif})), frascosComision:frTot, lePagas:k.lePagas, pendienteAnterior:pendAnt, debe:k.debe, entregado:ent, pendiente:Math.max(0, Math.round((k.debe-ent)*100)/100), resurtidos:nuevas.map(x=>x.id), venta:ventaId, nota:$("#ctNota").value.trim(), por:yo()};
-    f.cortes.push(corte); n.proxCorte=addDays(hoy, +n.diasCorte||15);
+    f.cortes.push(corte); n.proxCorte=siguienteCorte(n, fCorte);
     saveFinanzas(); renderAll(); resumenCorte(corte); });
 }
 function textoCorte(c){
   const F=todasFin(), n=negocioPor(c.negocioId)||{}, cs=F.consignas, by=ids=>(ids||[]).map(id=>cs.find(x=>x.id===id)).filter(Boolean);
   const vend=by(c.vendidos), perd=by(c.perdidos), dev=by(c.devueltos), res=by(c.resurtidos), sigue=cs.filter(x=>x.negocioId===c.negocioId && x.estado==="enNegocio" && !(c.resurtidos||[]).includes(x.id));
-  const L=[`*Corte de decants · ${n.nombre||""}*`, `Fecha: ${fecha(c.fecha)}`, ""];
+  const L=[`*Corte de decants · ${n.nombre||""}*`, `Fecha: ${fechaDia(c.fecha)}`, ""];
   L.push(vend.length? `Vendidos: ${txtGrupo(vend)}` : "Vendidos: ninguno");
   if(perd.length) L.push(`Perdidos o rotos (se cobran como vendidos): ${txtGrupo(perd)}`);
   L.push(`Total vendido: ${money(c.totalVendido)}`, `Tu comisión: ${money(c.totalComision)}`);
@@ -2044,7 +2077,7 @@ function textoCorte(c){
   if(dev.length) L.push("", `Me llevé: ${txtGrupo(dev)}`);
   if(res.length) L.push("", `Te dejé: ${txtGrupo(res)}`);
   if(sigue.length) L.push(`Siguen contigo: ${txtGrupo(sigue)}`);
-  if(n.proxCorte) L.push("", `Próximo corte: ${fecha(n.proxCorte)}`);
+  if(n.proxCorte) L.push("", `Próximo corte: ${fechaDia(n.proxCorte)}`);
   L.push("", "¡Gracias! Essence & Co");
   return L.join("\n");
 }
@@ -2084,6 +2117,7 @@ document.addEventListener("click", e=>{
   else if(e.target.closest("#btnNegNuevo")) formNegocio();
   else if(e.target.closest("#btnConsigCfg")) formConsigCfg();
   else if((b=e.target.closest("[data-negedit]"))){ const n=finz().negocios.find(x=>x.id===b.dataset.negedit); if(n) formNegocio(n); }
+  else if((b=e.target.closest("[data-negfecha]"))) formFechaCorte(b.dataset.negfecha);
   else if((b=e.target.closest("[data-negdejar]"))) formDejar(b.dataset.negdejar);
   else if((b=e.target.closest("[data-negcorte]"))) formCorte(b.dataset.negcorte);
   else if((b=e.target.closest("[data-neghist]"))) historialNeg(b.dataset.neghist);

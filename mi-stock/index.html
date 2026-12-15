@@ -388,6 +388,7 @@ section.view.on>*:nth-child(2){animation-delay:.08s} section.view.on>*:nth-child
   <div class="tiles" id="hoyTiles"></div>
   <p class="meta" id="hoyMeta" style="margin:0"></p>
   <p class="meta" id="hoyLocal" style="margin:0"></p>
+  <p class="meta" id="hoyCortes" style="margin:0" hidden></p>
   <div class="card">
     <div class="row between"><h3>Mensajes pendientes</h3><span class="meta">Seguimientos de 7 y 21 días, y recordatorio a los 3 meses</span></div>
     <div class="list" id="hoyTareas"></div>
@@ -695,7 +696,7 @@ section.view.on>*:nth-child(2){animation-delay:.08s} section.view.on>*:nth-child
 <div class="overlay" id="ov" role="dialog" aria-modal="true" aria-labelledby="ovTitle"><div class="sheet" id="ovBody"></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="config.js?b=1797100000"></script>
+<script src="config.js?b=1797200000"></script>
 <script type="module">
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 const C = window.ESSENCE_CONFIG || {};
@@ -800,7 +801,7 @@ async function arrancar(session){
   window.__SB__ = sb; window.__UID__ = uid;
   $l("login").remove();
   const b=$l("btnSalir"); b.style.display=""; b.onclick=async()=>{ await sb.auth.signOut(); location.reload(); };
-  const sc=document.createElement("script"); sc.src="app.js?b=1797100000"; document.body.appendChild(sc);
+  const sc=document.createElement("script"); sc.src="app.js?b=1797200000"; document.body.appendChild(sc);
   setTimeout(publicarStock, 8000);
 }
 $l("loginForm").addEventListener("submit", async ev=>{
